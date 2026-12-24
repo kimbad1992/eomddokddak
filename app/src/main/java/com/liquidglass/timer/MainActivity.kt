@@ -14,19 +14,27 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.liquidglass.timer.alarm.AlarmPermissionHelper
+import com.liquidglass.timer.alarm.AlarmViewModel
 import com.liquidglass.timer.model.TimerStatus
-import com.liquidglass.timer.ui.TimerScreen
+import com.liquidglass.timer.ui.MainAppShell
 import com.liquidglass.timer.ui.theme.LiquidGlassTimerTheme
+import com.liquidglass.timer.update.AppUpdateViewModel
 import com.liquidglass.timer.viewmodel.TimerViewModel
 
 class MainActivity : ComponentActivity() {
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { /* Permission result handled gracefully; timer continues either way */ }
+    ) { /* Permission result handled gracefully; timer & alarm continue either way */ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -40,10 +48,26 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val timerViewModel: TimerViewModel = viewModel()
-            val uiState by timerViewModel.uiState.collectAsStateWithLifecycle()
+            val alarmViewModel: AlarmViewModel = viewModel()
+            val updateViewModel: AppUpdateViewModel = viewModel()
+
+            val timerState by timerViewModel.uiState.collectAsStateWithLifecycle()
+            val alarms by alarmViewModel.alarms.collectAsStateWithLifecycle()
+            val activeRinging by alarmViewModel.activeRinging.collectAsStateWithLifecycle()
+            val alarmBanner by alarmViewModel.statusBanner.collectAsStateWithLifecycle()
+            val isAlarmPreviewing by alarmViewModel.isPreviewing.collectAsStateWithLifecycle()
+            val updateState by updateViewModel.uiState.collectAsStateWithLifecycle()
+
+            var permissionStatus by remember {
+                mutableStateOf(AlarmPermissionHelper.checkStatus(this))
+            }
+
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                permissionStatus = AlarmPermissionHelper.checkStatus(this@MainActivity)
+            }
 
             SideEffect {
-                val isLight = uiState.themePalette.isLight
+                val isLight = timerState.themePalette.isLight
                 enableEdgeToEdge(
                     statusBarStyle = if (isLight) {
                         SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
@@ -58,9 +82,9 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            LiquidGlassTimerTheme(palette = uiState.themePalette) {
-                DisposableEffect(uiState.status) {
-                    if (uiState.status == TimerStatus.FINISHED) {
+            LiquidGlassTimerTheme(palette = timerState.themePalette) {
+                DisposableEffect(timerState.status, activeRinging) {
+                    if (timerState.status == TimerStatus.FINISHED || activeRinging != null) {
                         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     } else {
                         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -70,9 +94,15 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                TimerScreen(
-                    uiState = uiState,
+                MainAppShell(
+                    timerState = timerState,
+                    alarms = alarms,
+                    activeRingingAlarm = activeRinging,
+                    alarmStatusBanner = alarmBanner,
+                    isAlarmPreviewing = isAlarmPreviewing,
                     hasRearDisplay = timerViewModel.hasRearDisplay,
+                    permissionStatus = permissionStatus,
+                    updateState = updateState,
                     onHoursChange = timerViewModel::updateHours,
                     onMinutesChange = timerViewModel::updateMinutes,
                     onSecondsChange = timerViewModel::updateSeconds,
@@ -80,17 +110,34 @@ class MainActivity : ComponentActivity() {
                     onVibrationIntensityChange = timerViewModel::updateVibrationIntensity,
                     onSelectVibrationPattern = timerViewModel::selectVibrationPattern,
                     onSaveCustomVibration = timerViewModel::saveCustomVibration,
-                    onLiveTouchStart = timerViewModel::startLiveTouchHold,
-                    onLiveTouchEnd = timerViewModel::stopLiveTouchHold,
-                    onPlayCustomPreview = timerViewModel::playCustomTimingsPreview,
-                    onTogglePreview = timerViewModel::togglePreviewVibration,
+                    onTimerLiveTouchStart = timerViewModel::startLiveTouchHold,
+                    onTimerLiveTouchEnd = timerViewModel::stopLiveTouchHold,
+                    onTimerPlayCustomPreview = timerViewModel::playCustomTimingsPreview,
+                    onTimerTogglePreview = timerViewModel::togglePreviewVibration,
                     onSelectThemePalette = timerViewModel::selectThemePalette,
                     onToggleRearDisplay = timerViewModel::toggleRearDisplay,
                     onStartOrResume = timerViewModel::startOrResume,
                     onPause = timerViewModel::pause,
                     onReset = timerViewModel::reset,
-                    onStopAlarm = timerViewModel::stopAlarm,
-                    onAddOneMinute = timerViewModel::addOneMinute
+                    onStopTimerAlarm = timerViewModel::stopAlarm,
+                    onAddOneMinute = timerViewModel::addOneMinute,
+                    onCreateAlarmDraft = alarmViewModel::createNewDraft,
+                    onSaveAlarm = alarmViewModel::saveAlarm,
+                    onToggleAlarm = alarmViewModel::toggleAlarm,
+                    onDeleteAlarm = alarmViewModel::deleteAlarm,
+                    onCancelAlarmSnooze = alarmViewModel::cancelSnooze,
+                    onTestRingAlarm = alarmViewModel::testRingAlarm,
+                    onToggleAlarmPreview = alarmViewModel::toggleEditorPreview,
+                    onStopAlarmPreview = alarmViewModel::stopPreview,
+                    onAlarmStrengthSample = alarmViewModel::playStrengthSample,
+                    onAlarmLiveTouchStart = alarmViewModel::startLiveTouchHold,
+                    onAlarmLiveTouchEnd = alarmViewModel::stopLiveTouchHold,
+                    onAlarmPlayCustomPreview = alarmViewModel::playCustomTimingsPreview,
+                    onToggleAutoUpdate = updateViewModel::setAutoCheckEnabled,
+                    onCheckUpdateNow = { updateViewModel.checkForUpdate(manual = true) },
+                    onDownloadAndInstall = updateViewModel::startDownloadAndInstall,
+                    onInstallDownloaded = updateViewModel::triggerInstallDownloadedApk,
+                    onDismissAutoUpdatePrompt = updateViewModel::dismissAutoPrompt
                 )
             }
         }

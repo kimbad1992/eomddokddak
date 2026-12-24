@@ -9,6 +9,8 @@ import android.os.Build
 import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import com.liquidglass.timer.R
+import com.liquidglass.timer.alarm.AlarmItem
+import com.liquidglass.timer.alarm.AlarmScheduleCalculator
 import com.liquidglass.timer.model.LiquidThemePalette
 import com.liquidglass.timer.model.TimerStatus
 import com.liquidglass.timer.model.formatMillisToClock
@@ -22,11 +24,10 @@ data class TimerNotificationAction(
 
 /**
  * Builds notifications supporting both:
- * 1) Android 16 (API 36+) native Live Updates (Notification.Builder.setRequestPromotedOngoing,
- *    setShortCriticalText, Notification.ProgressStyle) which Xiaomi HyperOS natively surfaces
- *    on Hyper Island.
+ * 1) Android 16+ (API 36+) native Live Updates (Notification.ProgressStyle,
+ *    setShortCriticalText, android.requestPromotedOngoing) surfaced on Xiaomi Hyper Island.
  * 2) Xiaomi HyperOS Focus Notification (`miui.focus.param` / `param_v2.param_island`) extras
- *    for direct Hyper Island countdown rendering and theme-matched highlights.
+ *    for direct Hyper Island countdown & alarm cards.
  */
 object HyperIslandHelper {
 
@@ -75,7 +76,6 @@ object HyperIslandHelper {
                 .setContentIntent(contentIntent)
                 .setShortCriticalText(shortChipText)
 
-            // Request Android 16+ Live Update / Xiaomi Hyper Island promotion
             builder.addExtras(
                 Bundle().apply {
                     putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true)
@@ -178,6 +178,297 @@ object HyperIslandHelper {
         )
     }
 
+    fun buildAlarmRingingNotification(
+        context: Context,
+        channelId: String,
+        alarm: AlarmItem,
+        palette: LiquidThemePalette,
+        fullScreenIntent: PendingIntent,
+        actions: List<TimerNotificationAction>
+    ): Notification {
+        val title = alarm.label.ifBlank { "엄똑딱 알람" }
+        val timeDisplay = "${alarm.formattedPeriodKr} ${alarm.formattedTime12}"
+        val contentText = "$timeDisplay · ${alarm.alertSummary}"
+        val coralInt = Color.parseColor("#FF5D8F")
+
+        val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            val builder = Notification.Builder(context, channelId)
+                .setSmallIcon(R.drawable.ic_timer_notification)
+                .setContentTitle(title)
+                .setContentText(contentText)
+                .setOngoing(true)
+                .setColor(coralInt)
+                .setCategory(Notification.CATEGORY_ALARM)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setContentIntent(fullScreenIntent)
+                .setFullScreenIntent(fullScreenIntent, true)
+                .setShortCriticalText("알람!")
+                .setStyle(Notification.ProgressStyle().setProgress(100))
+
+            builder.addExtras(
+                Bundle().apply {
+                    putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true)
+                }
+            )
+
+            actions.forEach { action ->
+                builder.addAction(
+                    Notification.Action.Builder(
+                        Icon.createWithResource(context, action.iconRes),
+                        action.title,
+                        action.intent
+                    ).build()
+                )
+            }
+            builder.build()
+        } else {
+            val builder = NotificationCompat.Builder(context, channelId)
+                .setSmallIcon(R.drawable.ic_timer_notification)
+                .setContentTitle(title)
+                .setContentText(contentText)
+                .setOngoing(true)
+                .setColor(coralInt)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setContentIntent(fullScreenIntent)
+                .setFullScreenIntent(fullScreenIntent, true)
+
+            actions.forEach { action ->
+                builder.addAction(
+                    NotificationCompat.Action.Builder(
+                        action.iconRes,
+                        action.title,
+                        action.intent
+                    ).build()
+                )
+            }
+            builder.build()
+        }
+
+        return attachAlarmFocusExtras(
+            context = context,
+            notification = notification,
+            title = title,
+            subtitle = contentText,
+            rightLabel = alarm.formattedTime24,
+            highlightHex = "#FF5D8F",
+            enableFloat = true,
+            countdownEndMillis = null,
+            progressPercent = 100
+        )
+    }
+
+    fun buildAlarmSnoozeNotification(
+        context: Context,
+        channelId: String,
+        alarm: AlarmItem,
+        snoozeAtMillis: Long,
+        palette: LiquidThemePalette,
+        contentIntent: PendingIntent,
+        cancelAction: TimerNotificationAction
+    ): Notification {
+        val snoozeClock = AlarmScheduleCalculator.formatClockFromEpoch(snoozeAtMillis)
+        val title = alarm.label.ifBlank { "엄똑딱 알람" }
+        val contentText = "$snoozeClock 다시 울림 (스누즈)"
+        val accentInt = Color.parseColor(palette.accentHex)
+
+        val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            val builder = Notification.Builder(context, channelId)
+                .setSmallIcon(R.drawable.ic_timer_notification)
+                .setContentTitle(title)
+                .setContentText(contentText)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setColor(accentInt)
+                .setCategory(Notification.CATEGORY_ALARM)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setContentIntent(contentIntent)
+                .setShowWhen(true)
+                .setWhen(snoozeAtMillis)
+                .setUsesChronometer(true)
+                .setChronometerCountDown(true)
+                .setShortCriticalText("스누즈")
+                .setStyle(Notification.ProgressStyle().setProgress(50))
+                .addAction(
+                    Notification.Action.Builder(
+                        Icon.createWithResource(context, cancelAction.iconRes),
+                        cancelAction.title,
+                        cancelAction.intent
+                    ).build()
+                )
+
+            builder.addExtras(
+                Bundle().apply {
+                    putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true)
+                }
+            )
+            builder.build()
+        } else {
+            NotificationCompat.Builder(context, channelId)
+                .setSmallIcon(R.drawable.ic_timer_notification)
+                .setContentTitle(title)
+                .setContentText(contentText)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setColor(accentInt)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setContentIntent(contentIntent)
+                .setShowWhen(true)
+                .setWhen(snoozeAtMillis)
+                .setUsesChronometer(true)
+                .setChronometerCountDown(true)
+                .addAction(
+                    NotificationCompat.Action.Builder(
+                        cancelAction.iconRes,
+                        cancelAction.title,
+                        cancelAction.intent
+                    ).build()
+                )
+                .build()
+        }
+
+        return attachAlarmFocusExtras(
+            context = context,
+            notification = notification,
+            title = "$title · 스누즈",
+            subtitle = contentText,
+            rightLabel = snoozeClock,
+            highlightHex = palette.accentHex,
+            enableFloat = false,
+            countdownEndMillis = snoozeAtMillis,
+            progressPercent = 50
+        )
+    }
+
+    private fun attachAlarmFocusExtras(
+        context: Context,
+        notification: Notification,
+        title: String,
+        subtitle: String,
+        rightLabel: String,
+        highlightHex: String,
+        enableFloat: Boolean,
+        countdownEndMillis: Long?,
+        progressPercent: Int
+    ): Notification {
+        val picInfo = JSONObject().apply {
+            put("type", 1)
+            put("pic", PIC_KEY_TIMER)
+        }
+
+        val textInfo = JSONObject().apply {
+            put("title", title)
+            put("content", subtitle)
+            put("colorTitle", "#FFFFFF")
+            put("colorContent", "#D6E2FF")
+            put("narrowFont", true)
+        }
+
+        val bigIslandArea = JSONObject().apply {
+            put(
+                "imageTextInfoLeft",
+                JSONObject().apply {
+                    put("type", 1)
+                    put("picInfo", picInfo)
+                    put("textInfo", textInfo)
+                }
+            )
+            if (countdownEndMillis != null) {
+                put(
+                    "sameWidthDigitInfo",
+                    JSONObject().apply {
+                        put(
+                            "timerInfo",
+                            JSONObject().apply {
+                                put("timerType", -1)
+                                put("timerWhen", countdownEndMillis)
+                                put("timerSystemCurrent", System.currentTimeMillis())
+                            }
+                        )
+                    }
+                )
+            } else {
+                put(
+                    "textInfo",
+                    JSONObject().apply {
+                        put("title", rightLabel)
+                        put("highlightColor", highlightHex)
+                    }
+                )
+            }
+        }
+
+        val smallIslandArea = JSONObject().apply {
+            put("picInfo", picInfo)
+            put(
+                "combinePicInfo",
+                JSONObject().apply {
+                    put("picInfo", picInfo)
+                    put(
+                        "progressInfo",
+                        JSONObject().apply {
+                            put("progress", progressPercent.coerceIn(0, 100))
+                            put("colorReach", highlightHex)
+                            put("colorUnReach", "#33FFFFFF")
+                        }
+                    )
+                }
+            )
+        }
+
+        val paramV2 = JSONObject().apply {
+            put("protocol", 1)
+            put("business", "alarm")
+            put("ticker", "$title · $rightLabel")
+            put("tickerPic", PIC_KEY_TIMER)
+            put("enableFloat", enableFloat)
+            put("islandFirstFloat", enableFloat)
+            put("updatable", true)
+            put(
+                "baseInfo",
+                JSONObject().apply {
+                    put("type", 2)
+                    put("title", title)
+                    put("content", subtitle)
+                    put("subTitle", rightLabel)
+                    put("colorTitle", "#FFFFFF")
+                    put("colorTitleDark", "#FFFFFF")
+                    put("colorContent", "#D6E2FF")
+                    put("colorContentDark", "#D6E2FF")
+                    put("colorSubTitle", highlightHex)
+                    put("colorSubTitleDark", highlightHex)
+                }
+            )
+            put(
+                "param_island",
+                JSONObject().apply {
+                    put("islandProperty", 1)
+                    put("highlightColor", highlightHex)
+                    put("bigIslandArea", bigIslandArea)
+                    put("smallIslandArea", smallIslandArea)
+                }
+            )
+        }
+
+        val rootJson = JSONObject().apply {
+            put("param_v2", paramV2)
+        }
+
+        val picsBundle = Bundle().apply {
+            putParcelable(
+                PIC_KEY_TIMER,
+                Icon.createWithResource(context, R.drawable.ic_timer_notification)
+            )
+        }
+
+        notification.extras.putString(EXTRA_MIUI_FOCUS_PARAM, rootJson.toString())
+        notification.extras.putBundle(EXTRA_MIUI_FOCUS_PICS, picsBundle)
+        return notification
+    }
+
     private fun attachHyperIslandExtras(
         context: Context,
         notification: Notification,
@@ -232,7 +523,6 @@ object HyperIslandHelper {
                         put(
                             "timerInfo",
                             JSONObject().apply {
-                                // -1 signals countdown toward timerWhen on HyperOS Super/Hyper Island
                                 put("timerType", -1)
                                 put("timerWhen", endEpochMillis)
                                 put("timerSystemCurrent", System.currentTimeMillis())

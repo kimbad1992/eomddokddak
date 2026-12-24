@@ -5,4 +5,8 @@
     <string name="notification_channel_running_desc">백그라운드에서 실행 중인 타이머의 남은 시간을 표시합니다.</string>
     <string name="notification_channel_finished">타이머 완료 알림</string>
     <string name="notification_channel_finished_desc">설정한 타이머가 종료되었을 때 알림을 표시합니다.</string>
+    <string name="notification_channel_alarm_ringing">알람 울림</string>
+    <string name="notification_channel_alarm_ringing_desc">예약된 알람이 울릴 때 잠금화면 및 하이퍼 아일랜드에 표시됩니다.</string>
+    <string name="notification_channel_alarm_snooze">알람 다시 알림(스누즈)</string>
+    <string name="notification_channel_alarm_snooze_desc">다시 알림이 예약된 알람의 상태를 표시합니다.</string>
 </resources>

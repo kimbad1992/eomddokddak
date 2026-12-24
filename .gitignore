@@ -11,6 +11,7 @@ captures/
 
 # Local machine SDK paths & secrets
 local.properties
+keystore.properties
 *.jks
 *.keystore
 

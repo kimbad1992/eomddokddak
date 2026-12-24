@@ -129,6 +129,75 @@ fun LiquidDurationPicker(
     }
 }
 
+/**
+ * Two-column Liquid Glass drum wheel picker (Hour 0..23 : Minute 0..59)
+ * reused by the Alarm Editor for consistent tactile circular scrolling.
+ */
+@Composable
+fun LiquidHourMinutePicker(
+    hour: Int,
+    minute: Int,
+    onHourChange: (Int) -> Unit,
+    onMinuteChange: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = LocalLiquidAccent.current
+    LiquidGlassSurface(
+        modifier = modifier.fillMaxWidth(),
+        cornerRadius = 28.dp,
+        showAmbientGlow = false,
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)
+    ) {
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center
+        ) {
+            LiquidGlassSurface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 24.dp)
+                    .height(54.dp),
+                cornerRadius = 18.dp,
+                accentColor = accent.primary,
+                isActive = true,
+                showAmbientGlow = false
+            ) {}
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CircularWheelColumn(
+                    label = if (hour < 12) "시 (오전)" else "시 (오후)",
+                    range = 0..23,
+                    value = hour,
+                    onValueChange = onHourChange,
+                    modifier = Modifier.weight(1f)
+                )
+
+                Text(
+                    text = ":",
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.Light
+                    ),
+                    color = accent.textSecondary.copy(alpha = 0.85f),
+                    modifier = Modifier.padding(top = 24.dp)
+                )
+
+                CircularWheelColumn(
+                    label = "분",
+                    range = 0..59,
+                    value = minute,
+                    onValueChange = onMinuteChange,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun CircularWheelColumn(
     label: String,

@@ -2,13 +2,10 @@ package com.liquidglass.timer.ui
 
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,10 +20,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -40,6 +35,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Timer
@@ -63,21 +59,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.liquidglass.timer.model.LiquidThemePalette
 import com.liquidglass.timer.model.TimerStatus
 import com.liquidglass.timer.model.TimerUiState
 import com.liquidglass.timer.model.VibrationPattern
-import com.liquidglass.timer.ui.components.LiquidAuroraBackground
 import com.liquidglass.timer.ui.components.LiquidDurationPicker
 import com.liquidglass.timer.ui.components.LiquidGlassButton
 import com.liquidglass.timer.ui.components.LiquidGlassSurface
 import com.liquidglass.timer.ui.components.LiquidTimerDial
 import com.liquidglass.timer.ui.components.VibrationCustomizerDialog
 import com.liquidglass.timer.ui.theme.LiquidColors
-import com.liquidglass.timer.ui.theme.LiquidGlassTimerTheme
 import com.liquidglass.timer.ui.theme.LocalLiquidAccent
 import com.liquidglass.timer.ui.theme.toAccentPalette
 import kotlin.math.roundToInt
@@ -85,9 +78,8 @@ import kotlin.math.roundToInt
 private val QuickPresetMinutes = listOf(1, 3, 5, 10, 15, 30)
 
 @Composable
-fun TimerScreen(
+fun TimerTabContent(
     uiState: TimerUiState,
-    hasRearDisplay: Boolean,
     onHoursChange: (Int) -> Unit,
     onMinutesChange: (Int) -> Unit,
     onSecondsChange: (Int) -> Unit,
@@ -99,8 +91,6 @@ fun TimerScreen(
     onLiveTouchEnd: () -> Unit,
     onPlayCustomPreview: (List<Long>) -> Unit,
     onTogglePreview: () -> Unit,
-    onSelectThemePalette: (LiquidThemePalette) -> Unit,
-    onToggleRearDisplay: () -> Unit,
     onStartOrResume: () -> Unit,
     onPause: () -> Unit,
     onReset: () -> Unit,
@@ -109,159 +99,116 @@ fun TimerScreen(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
-    var showThemePicker by remember { mutableStateOf(false) }
     var showVibrationCustomizer by remember { mutableStateOf(false) }
 
-    Box(modifier = modifier.fillMaxSize()) {
-        LiquidAuroraBackground(status = uiState.status)
-
-        Column(
+    Column(
+        modifier = modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Center Hero: Duration Picker (IDLE) <-> Liquid Dial (ACTIVE / FINISHED)
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 22.dp, vertical = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.Center
         ) {
-            // Top Header: 엄똑딱 + Rear Display Toggle + Theme Color Selector
-            TopGlassHeader(
-                selectedPalette = uiState.themePalette,
-                showThemePicker = showThemePicker,
-                hasRearDisplay = hasRearDisplay,
-                rearDisplayEnabled = uiState.rearDisplayEnabled,
-                onToggleRearDisplay = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                    onToggleRearDisplay()
+            AnimatedContent(
+                targetState = uiState.status == TimerStatus.IDLE,
+                transitionSpec = {
+                    (fadeIn(tween(280)) + scaleIn(initialScale = 0.94f, animationSpec = tween(280)))
+                        .togetherWith(fadeOut(tween(200)))
                 },
-                onToggleThemePicker = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    showThemePicker = !showThemePicker
-                }
-            )
+                label = "hero_transition"
+            ) { isIdle ->
+                if (isIdle) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        LiquidDurationPicker(
+                            hours = uiState.selectedHours,
+                            minutes = uiState.selectedMinutes,
+                            seconds = uiState.selectedSeconds,
+                            onHoursChange = onHoursChange,
+                            onMinutesChange = onMinutesChange,
+                            onSecondsChange = onSecondsChange
+                        )
 
-            // Expandable Theme Selector (5 Liquid Glass + 2 Minimalist Monochrome)
-            AnimatedVisibility(
-                visible = showThemePicker,
-                enter = expandVertically(tween(260)) + fadeIn(tween(240)),
-                exit = shrinkVertically(tween(220)) + fadeOut(tween(180))
-            ) {
-                ThemeColorPaletteBar(
-                    selectedPalette = uiState.themePalette,
-                    onSelectPalette = { palette ->
-                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                        onSelectThemePalette(palette)
-                    },
-                    modifier = Modifier.padding(top = 12.dp)
-                )
-            }
+                        Spacer(modifier = Modifier.height(14.dp))
 
-            // Center Hero: Duration Picker (IDLE) <-> Liquid Dial (ACTIVE / FINISHED)
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentAlignment = Alignment.Center
-            ) {
-                AnimatedContent(
-                    targetState = uiState.status == TimerStatus.IDLE,
-                    transitionSpec = {
-                        (fadeIn(tween(280)) + scaleIn(initialScale = 0.94f, animationSpec = tween(280)))
-                            .togetherWith(fadeOut(tween(200)))
-                    },
-                    label = "hero_transition"
-                ) { isIdle ->
-                    if (isIdle) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            LiquidDurationPicker(
-                                hours = uiState.selectedHours,
-                                minutes = uiState.selectedMinutes,
-                                seconds = uiState.selectedSeconds,
-                                onHoursChange = onHoursChange,
-                                onMinutesChange = onMinutesChange,
-                                onSecondsChange = onSecondsChange
-                            )
-
-                            Spacer(modifier = Modifier.height(16.dp))
-
-                            PresetChipsRow(
-                                selectedHours = uiState.selectedHours,
-                                selectedMinutes = uiState.selectedMinutes,
-                                selectedSeconds = uiState.selectedSeconds,
-                                onSelectPreset = { presetMin ->
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    onPresetSelect(presetMin)
-                                }
-                            )
-                        }
-                    } else {
-                        LiquidTimerDial(
-                            remainingMillis = uiState.remainingMillis,
-                            progress = uiState.progress,
-                            status = uiState.status,
-                            expectedEndTimeMillis = uiState.expectedEndTimeMillis
+                        PresetChipsRow(
+                            selectedHours = uiState.selectedHours,
+                            selectedMinutes = uiState.selectedMinutes,
+                            selectedSeconds = uiState.selectedSeconds,
+                            onSelectPreset = { presetMin ->
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onPresetSelect(presetMin)
+                            }
                         )
                     }
+                } else {
+                    LiquidTimerDial(
+                        remainingMillis = uiState.remainingMillis,
+                        progress = uiState.progress,
+                        status = uiState.status,
+                        expectedEndTimeMillis = uiState.expectedEndTimeMillis
+                    )
                 }
             }
-
-            // Vibration Card (4 Patterns including Customizer + Intensity Slider + Test)
-            VibrationControlSection(
-                vibrationIntensity = uiState.vibrationIntensity,
-                vibrationPattern = uiState.vibrationPattern,
-                strengthLabel = uiState.vibrationStrengthLabel,
-                isTestingVibration = uiState.isTestingVibration,
-                isAlarmRinging = uiState.status == TimerStatus.FINISHED,
-                onSelectPattern = { pattern ->
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    if (pattern == VibrationPattern.CUSTOM && uiState.vibrationPattern == VibrationPattern.CUSTOM) {
-                        showVibrationCustomizer = true
-                    } else {
-                        onSelectVibrationPattern(pattern)
-                    }
-                },
-                onOpenCustomizer = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    showVibrationCustomizer = true
-                },
-                onIntensityChange = onVibrationIntensityChange,
-                onTogglePreview = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    onTogglePreview()
-                }
-            )
-
-            Spacer(modifier = Modifier.height(18.dp))
-
-            // Primary Bottom Action Dock
-            BottomActionDock(
-                uiState = uiState,
-                onStartOrResume = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                    onStartOrResume()
-                },
-                onPause = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    onPause()
-                },
-                onReset = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    onReset()
-                },
-                onStopAlarm = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                    onStopAlarm()
-                },
-                onAddOneMinute = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    onAddOneMinute()
-                }
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
         }
+
+        // Vibration Card (4 Patterns including Customizer + Intensity Slider + Test)
+        VibrationControlSection(
+            vibrationIntensity = uiState.vibrationIntensity,
+            vibrationPattern = uiState.vibrationPattern,
+            strengthLabel = uiState.vibrationStrengthLabel,
+            isTestingVibration = uiState.isTestingVibration,
+            isAlarmRinging = uiState.status == TimerStatus.FINISHED,
+            onSelectPattern = { pattern ->
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                if (pattern == VibrationPattern.CUSTOM && uiState.vibrationPattern == VibrationPattern.CUSTOM) {
+                    showVibrationCustomizer = true
+                } else {
+                    onSelectVibrationPattern(pattern)
+                }
+            },
+            onOpenCustomizer = {
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                showVibrationCustomizer = true
+            },
+            onIntensityChange = onVibrationIntensityChange,
+            onTogglePreview = {
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                onTogglePreview()
+            }
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Primary Timer Action Dock
+        BottomActionDock(
+            uiState = uiState,
+            onStartOrResume = {
+                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                onStartOrResume()
+            },
+            onPause = {
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                onPause()
+            },
+            onReset = {
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                onReset()
+            },
+            onStopAlarm = {
+                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                onStopAlarm()
+            },
+            onAddOneMinute = {
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                onAddOneMinute()
+            }
+        )
     }
 
     if (showVibrationCustomizer) {
@@ -281,13 +228,16 @@ fun TimerScreen(
 }
 
 @Composable
-private fun TopGlassHeader(
+internal fun TopGlassHeader(
     selectedPalette: LiquidThemePalette,
     showThemePicker: Boolean,
     hasRearDisplay: Boolean,
     rearDisplayEnabled: Boolean,
+    showSettingsBadge: Boolean = false,
+    hasUpdateAvailable: Boolean = false,
     onToggleRearDisplay: () -> Unit,
-    onToggleThemePicker: () -> Unit
+    onToggleThemePicker: () -> Unit,
+    onOpenSettings: () -> Unit = {}
 ) {
     val accent = LocalLiquidAccent.current
 
@@ -312,7 +262,7 @@ private fun TopGlassHeader(
                     modifier = Modifier.size(19.dp)
                 )
             }
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = "엄똑딱",
                 style = MaterialTheme.typography.titleMedium.copy(
@@ -325,7 +275,7 @@ private fun TopGlassHeader(
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (hasRearDisplay) {
                 LiquidGlassButton(
@@ -333,7 +283,7 @@ private fun TopGlassHeader(
                     cornerRadius = 50.dp,
                     accentColor = accent.primary,
                     isActive = rearDisplayEnabled,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
+                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 7.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
@@ -357,7 +307,7 @@ private fun TopGlassHeader(
                 cornerRadius = 50.dp,
                 accentColor = accent.primary,
                 isActive = showThemePicker,
-                contentPadding = PaddingValues(horizontal = 11.dp, vertical = 7.dp)
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
@@ -388,12 +338,41 @@ private fun TopGlassHeader(
                     )
                 }
             }
+
+            Box(contentAlignment = Alignment.TopEnd) {
+                LiquidGlassButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.size(34.dp),
+                    cornerRadius = 17.dp,
+                    accentColor = if (hasUpdateAvailable) LiquidColors.AlarmCoral else accent.primary,
+                    isActive = hasUpdateAvailable,
+                    contentPadding = PaddingValues(0.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = "권한 및 업데이트 설정",
+                        tint = if (hasUpdateAvailable) LiquidColors.AlarmCoral else accent.textSecondary,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+                if (showSettingsBadge) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (hasUpdateAvailable) LiquidColors.AlarmCoral else LiquidColors.AlarmAmber
+                            )
+                            .border(1.5.dp, accent.canvasTop, CircleShape)
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun ThemeColorPaletteBar(
+internal fun ThemeColorPaletteBar(
     selectedPalette: LiquidThemePalette,
     onSelectPalette: (LiquidThemePalette) -> Unit,
     modifier: Modifier = Modifier
@@ -502,7 +481,7 @@ private fun PresetChipsRow(
                 isActive = isSelected,
                 luminousFill = isSelected,
                 showAmbientGlow = isSelected,
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp)
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 9.dp)
             ) {
                 Text(
                     text = "${minutes}분",
@@ -537,10 +516,9 @@ private fun VibrationControlSection(
     LiquidGlassSurface(
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = 26.dp,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Top Row: Title + Current Strength + Customizer & Test Buttons
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -549,7 +527,7 @@ private fun VibrationControlSection(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(36.dp)
                             .clip(CircleShape)
                             .background(accent.primary.copy(alpha = if (accent.isMinimal) 0.12f else 0.20f)),
                         contentAlignment = Alignment.Center
@@ -558,7 +536,7 @@ private fun VibrationControlSection(
                             imageVector = Icons.Rounded.Vibration,
                             contentDescription = "진동 설정",
                             tint = accent.primary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
 
@@ -585,7 +563,7 @@ private fun VibrationControlSection(
                         cornerRadius = 50.dp,
                         accentColor = accent.primary,
                         isActive = vibrationPattern == VibrationPattern.CUSTOM,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
@@ -609,7 +587,7 @@ private fun VibrationControlSection(
                         cornerRadius = 50.dp,
                         accentColor = accent.primary,
                         isActive = isTestingVibration,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
@@ -629,9 +607,8 @@ private fun VibrationControlSection(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            // 4 Vibration Pattern Pills (Rhythm / Heartbeat / Continuous / Custom)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -645,7 +622,7 @@ private fun VibrationControlSection(
                         accentColor = accent.primary,
                         isActive = isSelected,
                         luminousFill = isSelected,
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 7.dp)
                     ) {
                         Text(
                             text = pattern.displayName,
@@ -661,9 +638,8 @@ private fun VibrationControlSection(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            // Vibration Intensity Slider (10% .. 100%)
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
@@ -758,8 +734,8 @@ private fun BottomActionDock(
                 enabled = uiState.canStart,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(60.dp),
-                cornerRadius = 30.dp,
+                    .height(56.dp),
+                cornerRadius = 28.dp,
                 accentColor = accent.primary,
                 isActive = uiState.canStart,
                 luminousFill = uiState.canStart,
@@ -773,13 +749,13 @@ private fun BottomActionDock(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = "시작",
                         tint = if (uiState.canStart) accent.onPrimary else accent.textMuted,
-                        modifier = Modifier.size(26.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "타이머 시작",
                         style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 17.sp,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
                         ),
                         color = if (uiState.canStart) accent.onPrimary else accent.textMuted
@@ -797,15 +773,15 @@ private fun BottomActionDock(
             ) {
                 LiquidGlassButton(
                     onClick = onReset,
-                    modifier = Modifier.size(60.dp),
-                    cornerRadius = 30.dp,
+                    modifier = Modifier.size(56.dp),
+                    cornerRadius = 28.dp,
                     contentPadding = PaddingValues(0.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
                         contentDescription = "초기화",
                         tint = accent.textPrimary,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
 
@@ -813,8 +789,8 @@ private fun BottomActionDock(
                     onClick = { if (isRunning) onPause() else onStartOrResume() },
                     modifier = Modifier
                         .weight(1f)
-                        .height(60.dp),
-                    cornerRadius = 30.dp,
+                        .height(56.dp),
+                    cornerRadius = 28.dp,
                     accentColor = accent.primary,
                     isActive = true,
                     luminousFill = true,
@@ -828,13 +804,13 @@ private fun BottomActionDock(
                             imageVector = if (isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = if (isRunning) "일시정지" else "재개",
                             tint = accent.onPrimary,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(24.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = if (isRunning) "일시정지" else "다시 시작",
                             style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 17.sp,
+                                fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold
                             ),
                             color = accent.onPrimary
@@ -844,8 +820,8 @@ private fun BottomActionDock(
 
                 LiquidGlassButton(
                     onClick = onAddOneMinute,
-                    modifier = Modifier.size(60.dp),
-                    cornerRadius = 30.dp,
+                    modifier = Modifier.size(56.dp),
+                    cornerRadius = 28.dp,
                     contentPadding = PaddingValues(0.dp)
                 ) {
                     Text(
@@ -867,8 +843,8 @@ private fun BottomActionDock(
                     onClick = onStopAlarm,
                     modifier = Modifier
                         .weight(1.4f)
-                        .height(62.dp),
-                    cornerRadius = 31.dp,
+                        .height(58.dp),
+                    cornerRadius = 29.dp,
                     accentColor = LiquidColors.AlarmCoral,
                     isActive = true,
                     luminousFill = true,
@@ -882,13 +858,13 @@ private fun BottomActionDock(
                             imageVector = Icons.Rounded.Stop,
                             contentDescription = "진동 끄기",
                             tint = Color.White,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(24.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "진동 끄기",
                             style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 17.sp,
+                                fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold
                             ),
                             color = Color.White
@@ -900,8 +876,8 @@ private fun BottomActionDock(
                     onClick = onAddOneMinute,
                     modifier = Modifier
                         .weight(0.8f)
-                        .height(62.dp),
-                    cornerRadius = 31.dp
+                        .height(58.dp),
+                    cornerRadius = 29.dp
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -923,42 +899,5 @@ private fun BottomActionDock(
                 }
             }
         }
-    }
-}
-
-@Preview(name = "엄똑딱 - 모노 화이트", widthDp = 412, heightDp = 915, showBackground = true)
-@Composable
-private fun PreviewMinimalLight() {
-    LiquidGlassTimerTheme(palette = LiquidThemePalette.MINIMAL_LIGHT) {
-        TimerScreen(
-            uiState = TimerUiState(
-                selectedHours = 0,
-                selectedMinutes = 5,
-                selectedSeconds = 0,
-                status = TimerStatus.IDLE,
-                vibrationIntensity = 80,
-                vibrationPattern = VibrationPattern.CUSTOM,
-                themePalette = LiquidThemePalette.MINIMAL_LIGHT
-            ),
-            hasRearDisplay = true,
-            onHoursChange = {},
-            onMinutesChange = {},
-            onSecondsChange = {},
-            onPresetSelect = {},
-            onVibrationIntensityChange = { _, _ -> },
-            onSelectVibrationPattern = {},
-            onSaveCustomVibration = {},
-            onLiveTouchStart = {},
-            onLiveTouchEnd = {},
-            onPlayCustomPreview = {},
-            onTogglePreview = {},
-            onSelectThemePalette = {},
-            onToggleRearDisplay = {},
-            onStartOrResume = {},
-            onPause = {},
-            onReset = {},
-            onStopAlarm = {},
-            onAddOneMinute = {}
-        )
     }
 }

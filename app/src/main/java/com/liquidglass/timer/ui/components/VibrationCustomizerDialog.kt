@@ -130,11 +130,20 @@ fun VibrationCustomizerDialog(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
         ) {
-            LiquidGlassSurface(
-                modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 30.dp,
-                contentPadding = PaddingValues(20.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(30.dp))
+                    .background(
+                        if (accent.isLight) accent.cardGlassTop.copy(alpha = 0.97f)
+                        else accent.canvasTop.copy(alpha = 0.95f)
+                    )
             ) {
+                LiquidGlassSurface(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 30.dp,
+                    contentPadding = PaddingValues(20.dp)
+                ) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -394,6 +403,7 @@ fun VibrationCustomizerDialog(
                         }
                     }
                 }
+            }
             }
         }
     }
