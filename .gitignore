@@ -1,0 +1,24 @@
+# Gradle & Android build outputs
+.gradle/
+build/
+app/build/
+captures/
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+
+# Local machine SDK paths & secrets
+local.properties
+*.jks
+*.keystore
+
+# IDE files
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Keep Gradle Wrapper JAR tracked
+!gradle/wrapper/gradle-wrapper.jar

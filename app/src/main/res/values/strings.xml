@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">엄똑딱</string>
+    <string name="notification_channel_running">진행 중인 타이머</string>
+    <string name="notification_channel_running_desc">백그라운드에서 실행 중인 타이머의 남은 시간을 표시합니다.</string>
+    <string name="notification_channel_finished">타이머 완료 알림</string>
+    <string name="notification_channel_finished_desc">설정한 타이머가 종료되었을 때 알림을 표시합니다.</string>
+</resources>
