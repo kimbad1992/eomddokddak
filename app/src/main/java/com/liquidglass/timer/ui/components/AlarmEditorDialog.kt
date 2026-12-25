@@ -28,7 +28,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.StickyNote2
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
@@ -61,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -68,6 +71,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -104,7 +108,7 @@ import kotlin.math.roundToLong
 import kotlinx.coroutines.launch
 
 private enum class AlarmEditorSection {
-    TIME, KEYBOARD, REPEAT, GROUP, MISSION, SNOOZE, SOUND, VIBRATION
+    TIME, KEYBOARD, REPEAT, GROUP, MEMO, MISSION, SNOOZE, SOUND, VIBRATION
 }
 
 /** One expanded section at a time edits the draft without leaving the alarm sheet. */
@@ -156,6 +160,8 @@ fun AlarmEditorSheet(
     var groupId by remember(base.id, openSession) { mutableLongStateOf(base.groupId) }
     var groupName by remember(base.id, openSession) { mutableStateOf(base.groupName) }
     var repeatDays by remember(base.id, openSession) { mutableStateOf(base.repeatDays) }
+    var deleteAfterRing by remember(base.id, openSession) { mutableStateOf(base.deleteAfterRing) }
+    var memo by remember(base.id, openSession) { mutableStateOf(base.memo) }
     var soundEnabled by remember(base.id, openSession) { mutableStateOf(base.soundEnabled) }
     var soundUri by remember(base.id, openSession) { mutableStateOf(base.soundUri) }
     var soundTitle by remember(base.id, openSession) { mutableStateOf(base.soundTitle) }
@@ -463,6 +469,8 @@ fun AlarmEditorSheet(
                                     groupName = groupName.trim(),
                                     enabled = true,
                                     repeatDays = repeatDays,
+                                    deleteAfterRing = deleteAfterRing && repeatDays.isEmpty(),
+                                    memo = memo.trim().take(AlarmItem.MAX_MEMO_LENGTH),
                                     soundEnabled = soundEnabled,
                                     soundUri = soundUri,
                                     soundTitle = soundTitle,
@@ -623,12 +631,92 @@ fun AlarmEditorSheet(
                 }
             }
             RepeatDays(repeatDays) { repeatDays = it }
+            AnimatedVisibility(visible = repeatDays.isEmpty()) {
+                GlassomCard(
+                    modifier = Modifier.padding(top = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp)
+                ) {
+                    GlassomRow(
+                        label = "울린 후 자동 삭제",
+                        subtitle = "한 번 울리고 해제하면 목록에서 자동 삭제",
+                        subtitleMaxLines = 2
+                    ) {
+                        GlassomSwitch(
+                            checked = deleteAfterRing,
+                            onCheckedChange = {
+                                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                deleteAfterRing = it
+                            }
+                        )
+                    }
+                }
+            }
         }
         GlassomCard(contentPadding = PaddingValues(horizontal = 14.dp)) {
             Column {
+                val memoSummary = memo.trim().lineSequence().firstOrNull().orEmpty().ifBlank { "없음" }
+                SummaryRow(
+                    "메모", Icons.AutoMirrored.Outlined.StickyNote2, memoSummary,
+                    expanded = section == AlarmEditorSection.MEMO
+                ) { toggleDetail(AlarmEditorSection.MEMO) }
+                InlineOptions(section == AlarmEditorSection.MEMO) {
+                    val memoRadius = GlassomTokens.RadiusDp.CONTROL.dp
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .glassomPane(radiusDp = memoRadius)
+                            .clip(RoundedCornerShape(memoRadius))
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        if (memo.isEmpty()) {
+                            Text(
+                                text = "알람이 울릴 때 화면에 표시할 메모\n(예: 약 먹기, 충전기·지갑 챙기기)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.muted.copy(alpha = 0.78f)
+                            )
+                        }
+                        BasicTextField(
+                            value = memo,
+                            onValueChange = { next ->
+                                if (next.length <= AlarmItem.MAX_MEMO_LENGTH) memo = next
+                            },
+                            minLines = 3,
+                            maxLines = 5,
+                            textStyle = TextStyle(
+                                color = palette.ink,
+                                fontSize = 15.sp,
+                                lineHeight = 22.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            cursorBrush = SolidColor(palette.progress),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${memo.length} / ${AlarmItem.MAX_MEMO_LENGTH}자",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.muted
+                        )
+                        if (memo.isNotEmpty()) {
+                            GlassomButton(
+                                text = "지우기",
+                                onClick = {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    memo = ""
+                                },
+                                variant = GlassomButtonVariant.Default
+                            )
+                        }
+                    }
+                }
                 SummaryRow(
                     "미션", Icons.Outlined.Psychology, missionSummary,
-                    expanded = section == AlarmEditorSection.MISSION
+                    showDivider = true, expanded = section == AlarmEditorSection.MISSION
                 ) { toggleDetail(AlarmEditorSection.MISSION) }
                 InlineOptions(section == AlarmEditorSection.MISSION) {
                     BoxWithConstraints(Modifier.fillMaxWidth()) {

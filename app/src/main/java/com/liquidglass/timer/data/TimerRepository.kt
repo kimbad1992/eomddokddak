@@ -50,7 +50,8 @@ object TimerRepository {
                     glassStyle = loaded.glassStyle,
                     glassOpacity = loaded.glassOpacity,
                     rearDisplayEnabled = loaded.rearDisplayEnabled,
-                    wearableBridgeEnabled = loaded.wearableBridgeEnabled
+                    wearableBridgeEnabled = loaded.wearableBridgeEnabled,
+                    wearableRepeatIntervalSeconds = loaded.wearableRepeatIntervalSeconds
                 )
             } else {
                 current.copy(
@@ -61,7 +62,8 @@ object TimerRepository {
                     glassStyle = loaded.glassStyle,
                     glassOpacity = loaded.glassOpacity,
                     rearDisplayEnabled = loaded.rearDisplayEnabled,
-                    wearableBridgeEnabled = loaded.wearableBridgeEnabled
+                    wearableBridgeEnabled = loaded.wearableBridgeEnabled,
+                    wearableRepeatIntervalSeconds = loaded.wearableRepeatIntervalSeconds
                 )
             }
         }
@@ -142,6 +144,12 @@ object TimerRepository {
     fun setWearableBridgeEnabled(enabled: Boolean) {
         prefs?.wearableBridgeEnabled = enabled
         _state.update { it.copy(wearableBridgeEnabled = enabled) }
+    }
+
+    fun setWearableRepeatIntervalSeconds(seconds: Int) {
+        val normalized = TimerUiState.normalizeWearableRepeatSeconds(seconds)
+        prefs?.wearableRepeatIntervalSeconds = normalized
+        _state.update { it.copy(wearableRepeatIntervalSeconds = normalized) }
     }
 
     fun setTestingVibration(testing: Boolean) {

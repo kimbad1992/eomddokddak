@@ -24,14 +24,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Snooze
@@ -374,6 +379,13 @@ private fun AlarmRingingScreen(
                         color = palette.muted,
                         textAlign = TextAlign.Center
                     )
+                    if (alarm.hasMemo) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        AlarmRingingMemoCard(
+                            memo = alarm.trimmedMemo,
+                            compact = true
+                        )
+                    }
                     Spacer(modifier = Modifier.height(12.dp))
 
                     when (alarm.missionType) {
@@ -423,8 +435,8 @@ private fun AlarmRingingScreen(
                     Text(
                         text = alarm.formattedTime12,
                         style = MaterialTheme.typography.displayLarge.copy(
-                            fontSize = 82.sp,
-                            lineHeight = 88.sp,
+                            fontSize = if (alarm.hasMemo) 68.sp else 82.sp,
+                            lineHeight = if (alarm.hasMemo) 74.sp else 88.sp,
                             fontWeight = FontWeight.ExtraLight
                         ),
                         color = palette.ink
@@ -436,6 +448,13 @@ private fun AlarmRingingScreen(
                         color = palette.ink,
                         textAlign = TextAlign.Center
                     )
+                    if (alarm.hasMemo) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        AlarmRingingMemoCard(
+                            memo = alarm.trimmedMemo,
+                            compact = false
+                        )
+                    }
                     Spacer(modifier = Modifier.height(10.dp))
                     val sub = if (alarm.deadlineEnabled && alarm.missionType.requiresMissionUi) {
                         "${alarm.formattedDeadlineClock} 데드라인 시 [${alarm.missionType.shortLabel}] 미션"
@@ -490,6 +509,64 @@ private fun AlarmRingingScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AlarmRingingMemoCard(
+    memo: String,
+    compact: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalGlassomPalette.current
+    val radius = GlassomTokens.RadiusDp.CARD_COMPACT.dp
+    val scrollState = rememberScrollState()
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .glassomPane(radiusDp = radius, role = GlassOptics.Role.PANE)
+            .clip(RoundedCornerShape(radius))
+            .padding(
+                horizontal = if (compact) 14.dp else 18.dp,
+                vertical = if (compact) 10.dp else 14.dp
+            ),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.StickyNote2,
+                contentDescription = "알람 메모",
+                tint = palette.accent,
+                modifier = Modifier.size(if (compact) 15.dp else 17.dp)
+            )
+            Text(
+                text = "알람 메모",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = palette.accent
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = if (compact) 76.dp else 176.dp)
+                .verticalScroll(scrollState)
+        ) {
+            Text(
+                text = memo,
+                style = if (compact) {
+                    MaterialTheme.typography.bodyMedium
+                } else {
+                    MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Medium,
+                        lineHeight = 24.sp
+                    )
+                },
+                color = palette.ink
+            )
         }
     }
 }

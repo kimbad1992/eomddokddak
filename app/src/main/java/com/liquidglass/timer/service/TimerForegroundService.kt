@@ -32,6 +32,9 @@ class TimerForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var tickJob: Job? = null
+    private val wearablePulseLock = Any()
+    private var wearablePulseJob: Job? = null
+    private var wearablePulseGeneration: Long = 0L
 
     private lateinit var notificationManager: NotificationManager
     private lateinit var alertController: AlertController
@@ -74,7 +77,7 @@ class TimerForegroundService : Service() {
 
     private fun startTimer(durationMillis: Long) {
         alertController.stopAll()
-        WearableNotificationBridge.cancelTimerFinishedAlert(this)
+        stopWearableFinishedPulseLoop()
         tickJob?.cancel()
 
         totalDurationMillis = durationMillis
@@ -149,7 +152,7 @@ class TimerForegroundService : Service() {
     private fun resetTimer() {
         tickJob?.cancel()
         alertController.stopAll()
-        WearableNotificationBridge.cancelTimerFinishedAlert(this)
+        stopWearableFinishedPulseLoop()
         releaseWakeLock()
         TimerRepository.markIdle()
         stopSelfSafely()
@@ -219,7 +222,104 @@ class TimerForegroundService : Service() {
         )
         acquireWakeLock(ALARM_WAKE_LOCK_MS)
         startForegroundCompat(buildFinishedNotification())
-        WearableNotificationBridge.postTimerFinishedAlert(this, current.vibrationStrengthLabel)
+        startWearableFinishedPulseLoop(current.vibrationStrengthLabel)
+    }
+
+    private fun stopWearableFinishedPulseLoop() {
+        synchronized(wearablePulseLock) {
+            wearablePulseGeneration += 1L
+            wearablePulseJob?.cancel()
+            wearablePulseJob = null
+            WearableNotificationBridge.cancelTimerFinishedAlert(this)
+        }
+    }
+
+    private fun startWearableFinishedPulseLoop(vibrationLabel: String) {
+        val generation: Long
+        synchronized(wearablePulseLock) {
+            wearablePulseGeneration += 1L
+            generation = wearablePulseGeneration
+            wearablePulseJob?.cancel()
+            wearablePulseJob = null
+            if (!WearableNotificationBridge.isEnabled()) return
+            WearableNotificationBridge.postTimerFinishedAlert(
+                context = this,
+                vibrationLabel = vibrationLabel,
+                pulseIndex = 0,
+                elapsedMillis = 0L,
+                cancelPrior = true
+            )
+        }
+
+        if (WearableNotificationBridge.repeatPulseIntervalMs() <= 0L) return
+
+        val startedElapsedMs = SystemClock.elapsedRealtime()
+
+        val job = serviceScope.launch {
+            var pulseIndex = 0
+            var lastShownSec = 0L
+            while (isActive) {
+                val intervalMs = WearableNotificationBridge.repeatPulseIntervalMs()
+                if (intervalMs <= 0L) break
+                val waitBeforeCancelMs = (intervalMs - WearableNotificationBridge.CANCEL_BEFORE_REPOST_GAP_MS)
+                    .coerceAtLeast(500L)
+                delay(waitBeforeCancelMs)
+
+                val shouldProceedBeforeCancel = synchronized(wearablePulseLock) {
+                    if (generation != wearablePulseGeneration) return@synchronized false
+                    val current = TimerRepository.state.value
+                    if (!WearableNotificationBridge.isEnabled() || current.status != TimerStatus.FINISHED) {
+                        WearableNotificationBridge.cancelTimerFinishedAlert(this@TimerForegroundService)
+                        return@synchronized false
+                    }
+                    if (WearableNotificationBridge.repeatPulseIntervalMs() <= 0L) {
+                        return@synchronized false
+                    }
+                    val elapsedBeforeCancel = SystemClock.elapsedRealtime() - startedElapsedMs
+                    if (elapsedBeforeCancel >= WearableNotificationBridge.TIMER_MAX_PULSE_DURATION_MS) {
+                        return@synchronized false
+                    }
+                    WearableNotificationBridge.cancelTimerFinishedAlert(this@TimerForegroundService)
+                    true
+                }
+                if (!shouldProceedBeforeCancel) break
+
+                delay(WearableNotificationBridge.CANCEL_BEFORE_REPOST_GAP_MS)
+
+                val posted = synchronized(wearablePulseLock) {
+                    if (generation != wearablePulseGeneration) return@synchronized false
+                    val current = TimerRepository.state.value
+                    if (!WearableNotificationBridge.isEnabled() || current.status != TimerStatus.FINISHED) {
+                        return@synchronized false
+                    }
+                    val elapsedNow = (SystemClock.elapsedRealtime() - startedElapsedMs).coerceAtLeast(0L)
+                    if (elapsedNow >= WearableNotificationBridge.TIMER_MAX_PULSE_DURATION_MS) {
+                        return@synchronized false
+                    }
+                    pulseIndex += 1
+                    val rawSec = (elapsedNow / 1_000L).coerceAtLeast(pulseIndex.toLong())
+                    val monotonicSec = maxOf(rawSec, lastShownSec + 1L)
+                    lastShownSec = monotonicSec
+                    WearableNotificationBridge.postTimerFinishedAlert(
+                        context = this@TimerForegroundService,
+                        vibrationLabel = current.vibrationStrengthLabel,
+                        pulseIndex = pulseIndex,
+                        elapsedMillis = monotonicSec * 1_000L,
+                        cancelPrior = false
+                    )
+                    true
+                }
+                if (!posted) break
+            }
+        }
+
+        synchronized(wearablePulseLock) {
+            if (generation == wearablePulseGeneration) {
+                wearablePulseJob = job
+            } else {
+                job.cancel()
+            }
+        }
     }
 
     private fun startForegroundCompat(notification: Notification) {
@@ -235,7 +335,7 @@ class TimerForegroundService : Service() {
     }
 
     private fun stopSelfSafely() {
-        WearableNotificationBridge.cancelTimerFinishedAlert(this)
+        stopWearableFinishedPulseLoop()
         stopForeground(STOP_FOREGROUND_REMOVE)
         notificationManager.cancel(NOTIFICATION_ID)
         stopSelf()
@@ -408,7 +508,7 @@ class TimerForegroundService : Service() {
     override fun onDestroy() {
         tickJob?.cancel()
         alertController.stopAll()
-        WearableNotificationBridge.cancelTimerFinishedAlert(this)
+        stopWearableFinishedPulseLoop()
         releaseWakeLock()
         serviceScope.cancel()
         super.onDestroy()

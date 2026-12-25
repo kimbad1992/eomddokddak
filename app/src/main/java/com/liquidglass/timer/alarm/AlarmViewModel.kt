@@ -97,6 +97,8 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         }
         val normalized = resolveGroup(draft).copy(
             enabled = true,
+            deleteAfterRing = draft.deleteAfterRing && draft.repeatDays.isEmpty(),
+            memo = draft.memo.trim().take(AlarmItem.MAX_MEMO_LENGTH),
             snoozeUntilEpochMillis = null,
             snoozeUsedCount = 0,
             activeDeadlineEpochMillis = null,
@@ -199,23 +201,37 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteAlarm(alarmId: Long) {
-        val deleted = AlarmRepository.alarms.value.firstOrNull { it.id == alarmId }
-        AlarmScheduler.cancelAllForAlarm(appContext, alarmId)
-        cancelSnoozeNotification(alarmId)
-        if (AlarmRepository.activeRinging.value != null) {
-            AlarmForegroundService.sendAction(appContext, AlarmForegroundService.ACTION_CANCEL_EXTERNAL, alarmId)
+        deleteAlarms(setOf(alarmId))
+    }
+
+    /**
+     * Deletes one or more selected alarms atomically and pushes the entire batch onto
+     * the LIFO multi-undo stack so users can restore them one by one or all at once.
+     */
+    fun deleteAlarms(alarmIds: Set<Long>) {
+        if (alarmIds.isEmpty()) return
+        val deletedList = AlarmRepository.alarms.value.filter { it.id in alarmIds }
+        val hasActiveService = AlarmRepository.activeRinging.value != null
+        for (alarmId in alarmIds) {
+            AlarmScheduler.cancelAllForAlarm(appContext, alarmId)
+            cancelSnoozeNotification(alarmId)
+            if (hasActiveService) {
+                AlarmForegroundService.sendAction(appContext, AlarmForegroundService.ACTION_CANCEL_EXTERNAL, alarmId)
+            }
         }
-        AlarmRepository.delete(alarmId)
-        if (deleted != null) {
-            val sanitizedDeleted = deleted.copy(
-                snoozeUntilEpochMillis = null,
-                snoozeUsedCount = 0,
-                activeDeadlineEpochMillis = null,
-                firstTriggeredEpochMillis = null,
-                scheduledTriggerEpochMillis = null
-            )
-            _restoredHighlightTokens.update { it - alarmId }
-            _undoToastState.update { it.push(sanitizedDeleted) }
+        AlarmRepository.deleteAll(alarmIds)
+        if (deletedList.isNotEmpty()) {
+            val sanitizedBatch = deletedList.map { deleted ->
+                deleted.copy(
+                    snoozeUntilEpochMillis = null,
+                    snoozeUsedCount = 0,
+                    activeDeadlineEpochMillis = null,
+                    firstTriggeredEpochMillis = null,
+                    scheduledTriggerEpochMillis = null
+                )
+            }
+            _restoredHighlightTokens.update { it - alarmIds }
+            _undoToastState.update { it.pushAll(sanitizedBatch) }
             scheduleUndoTimeout()
         }
         pruneUnusedMediaAsync()
@@ -262,8 +278,8 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         _undoToastState.value = nextState
         undoExpireJob?.cancel()
         undoExpireJob = null
+        AlarmRepository.upsertAll(restoredList)
         for (alarm in restoredList) {
-            AlarmRepository.upsert(alarm)
             if (alarm.enabled) {
                 AlarmScheduler.schedulePrimary(appContext, alarm)
             }

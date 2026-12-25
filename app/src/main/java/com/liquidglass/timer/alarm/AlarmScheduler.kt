@@ -108,7 +108,11 @@ object AlarmScheduler {
         ) ?: return
 
         if (!alarm.isRepeating) {
-            AlarmRepository.setEnabled(alarm.id, false, synchronous = true)
+            if (alarm.shouldDeleteAfterRing) {
+                AlarmRepository.delete(alarm.id, synchronous = true)
+            } else {
+                AlarmRepository.setEnabled(alarm.id, false, synchronous = true)
+            }
             cancelAllForAlarm(appContext, alarm.id)
         } else if (alarm.enabled) {
             schedulePrimary(appContext, alarm, synchronousStore = true)

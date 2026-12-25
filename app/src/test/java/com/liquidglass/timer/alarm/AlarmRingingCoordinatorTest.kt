@@ -23,7 +23,8 @@ class AlarmRingingCoordinatorTest {
         deadlineOffsetMinutes: Int = 10,
         activeDeadlineEpochMillis: Long? = null,
         missionType: AlarmMissionType = AlarmMissionType.SLIDE,
-        enabled: Boolean = true
+        enabled: Boolean = true,
+        deleteAfterRing: Boolean = false
     ): AlarmItem = AlarmItem(
         id = id,
         hour = hour,
@@ -37,7 +38,8 @@ class AlarmRingingCoordinatorTest {
         deadlineEnabled = deadlineEnabled,
         deadlineOffsetMinutes = deadlineOffsetMinutes,
         activeDeadlineEpochMillis = activeDeadlineEpochMillis,
-        missionType = missionType
+        missionType = missionType,
+        deleteAfterRing = deleteAfterRing
     )
 
     @Test
@@ -296,5 +298,48 @@ class AlarmRingingCoordinatorTest {
         assertEquals(0, effCancelA.filterIsInstance<Effect.RecordWakeLog>().size)
         assertTrue(effCancelA.any { it is Effect.ClearActiveAndStopService })
         assertNull(coordinator.active)
+    }
+
+    @Test
+    fun oneShotDeleteAfterRing_deletesOnDismissButPreservesOnSnoozeTestAndMissedTimeout() {
+        val t0 = 1_766_617_200_000L
+
+        // 1. User dismisses one-shot auto-delete alarm -> deletes cleanly after logging
+        val autoDel = makeAlarm(id = 201L, snoozeMinutes = 5, deleteAfterRing = true)
+        val store = mutableMapOf(201L to autoDel)
+        val c1 = AlarmRingingCoordinator()
+        c1.onTrigger(autoDel, 201L, false, false, false, t0) { store[it] }
+        val snoozeEff = c1.onSnooze(201L, t0 + 10_000L) { store[it] }
+        assertFalse(snoozeEff.any { it is Effect.DeleteOneShotAlarm })
+
+        c1.onTrigger(autoDel, 201L, true, false, false, t0 + 310_000L) { store[it] }
+        val dismissEff = c1.onDismiss(201L, t0 + 320_000L, lookupAlarm = { store[it] })
+        assertTrue(dismissEff.any { it is Effect.DeleteOneShotAlarm && it.alarmId == 201L })
+        assertFalse(dismissEff.any { it is Effect.DisableOneShotAlarm })
+        assertEquals(1, dismissEff.filterIsInstance<Effect.RecordWakeLog>().size)
+
+        // 2. Test simulation must never delete the alarm
+        val cTest = AlarmRingingCoordinator()
+        cTest.onTrigger(autoDel, 201L, false, false, isTest = true, nowMillis = t0) { store[it] }
+        val testDismiss = cTest.onDismiss(201L, t0 + 5_000L, lookupAlarm = { store[it] })
+        assertFalse(testDismiss.any { it is Effect.DeleteOneShotAlarm })
+
+        // 3. Missed auto-timeout disables instead of deleting so the user doesn't lose unread reminder memos
+        val noSnoozeAutoDel = makeAlarm(id = 202L, snoozeMinutes = 0, deleteAfterRing = true)
+        val store2 = mapOf(202L to noSnoozeAutoDel)
+        val cMissed = AlarmRingingCoordinator()
+        cMissed.onTrigger(noSnoozeAutoDel, 202L, false, false, false, t0) { store2[it] }
+        val missedEff = cMissed.onAutoSilenceTimeout(202L, t0 + 15 * 60_000L) { store2[it] }
+        assertFalse(missedEff.any { it is Effect.DeleteOneShotAlarm })
+        assertTrue(missedEff.any { it is Effect.DisableOneShotAlarm && it.alarmId == 202L })
+
+        // 4. Repeating alarm never deletes even if deleteAfterRing flag was set
+        val repeating = makeAlarm(id = 203L, repeatDays = setOf(1, 3, 5), deleteAfterRing = true)
+        val store3 = mapOf(203L to repeating)
+        val cRep = AlarmRingingCoordinator()
+        cRep.onTrigger(repeating, 203L, false, false, false, t0) { store3[it] }
+        val repDismiss = cRep.onDismiss(203L, t0 + 5_000L, lookupAlarm = { store3[it] })
+        assertFalse(repDismiss.any { it is Effect.DeleteOneShotAlarm })
+        assertTrue(repDismiss.any { it is Effect.ScheduleRepeatingPrimary && it.alarmId == 203L })
     }
 }

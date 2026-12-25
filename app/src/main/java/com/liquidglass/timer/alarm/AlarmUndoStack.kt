@@ -28,6 +28,28 @@ data class AlarmUndoToastState(
         )
     }
 
+    /**
+     * Pushes a multi-select deletion batch onto the LIFO undo stack in one revision bump,
+     * expanding capacity automatically if the batch itself exceeds [maxItems] so every
+     * deleted alarm in the selection can always be restored cleanly.
+     */
+    fun pushAll(alarms: List<AlarmItem>, maxItems: Int = MAX_STACK_SIZE): AlarmUndoToastState {
+        if (alarms.isEmpty()) return this
+        val distinctBatch = linkedMapOf<Long, AlarmItem>()
+        for (alarm in alarms) {
+            distinctBatch[alarm.id] = alarm
+        }
+        val batchList = distinctBatch.values.toList()
+        val batchIds = distinctBatch.keys
+        val effectiveLimit = maxOf(maxItems, batchList.size)
+        val combined = deletedAlarms.filterNot { it.id in batchIds } + batchList
+        val trimmed = if (combined.size > effectiveLimit) combined.takeLast(effectiveLimit) else combined
+        return copy(
+            deletedAlarms = trimmed,
+            revision = revision + 1L
+        )
+    }
+
     fun popLatest(): Pair<AlarmItem?, AlarmUndoToastState> {
         val last = deletedAlarms.lastOrNull() ?: return null to this
         val remaining = deletedAlarms.dropLast(1)
@@ -63,7 +85,7 @@ data class AlarmUndoToastState(
 
     companion object {
         const val DEFAULT_UNDO_TIMEOUT_MS = 7_000L
-        const val MAX_STACK_SIZE = 20
+        const val MAX_STACK_SIZE = 50
     }
 }
 

@@ -188,7 +188,11 @@ object HyperIslandHelper {
     ): Notification {
         val title = alarm.label.ifBlank { "엄똑딱 알람" }
         val timeDisplay = "${alarm.formattedPeriodKr} ${alarm.formattedTime12}"
-        val contentText = "$timeDisplay · ${alarm.alertSummary}"
+        val contentText = if (alarm.hasMemo) {
+            "$timeDisplay · ${alarm.memoSingleLine}"
+        } else {
+            "$timeDisplay · ${alarm.alertSummary}"
+        }
         val coralInt = Color.parseColor("#FF5D8F")
 
         val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {

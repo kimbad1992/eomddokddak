@@ -90,4 +90,35 @@ class AlarmUndoStackTest {
         assertFalse(cleared.isVisible)
         assertEquals(cleared, cleared.clear())
     }
+
+    @Test
+    fun pushAllSupportsMultiSelectDeleteAndFullMultiUndo() {
+        val a1 = sampleAlarm(1L, 6, 0)
+        val a2 = sampleAlarm(2L, 7, 0)
+        val a3 = sampleAlarm(3L, 8, 0)
+        val a4 = sampleAlarm(4L, 9, 0)
+
+        // Prior single delete followed by a 3-alarm multi-select delete
+        val afterSingle = AlarmUndoToastState().push(a1)
+        val afterBatch = afterSingle.pushAll(listOf(a2, a3, a4))
+
+        assertEquals(4, afterBatch.count)
+        assertEquals(afterSingle.revision + 1L, afterBatch.revision)
+        assertEquals(a4, afterBatch.latestDeleted)
+
+        // One-by-one undo pops LIFO, then popAll restores the remaining alarms
+        val (firstPop, afterPop1) = afterBatch.popLatest()
+        assertEquals(a4, firstPop)
+        assertEquals(3, afterPop1.count)
+
+        val (restoredRest, emptyState) = afterPop1.popAll()
+        assertEquals(listOf(a3, a2, a1), restoredRest)
+        assertFalse(emptyState.isVisible)
+
+        // Single batch larger than maxItems still retains every alarm in the batch
+        val largeBatch = (1L..5L).map { sampleAlarm(it) }
+        val retained = AlarmUndoToastState().pushAll(largeBatch, maxItems = 3)
+        assertEquals(5, retained.count)
+        assertEquals(listOf(1L, 2L, 3L, 4L, 5L), retained.deletedAlarms.map { it.id })
+    }
 }

@@ -34,11 +34,17 @@ class TimerActionReceiver : BroadcastReceiver() {
                     )
                 }
             }
+
+            ACTION_STOP_WEARABLE_TEST -> {
+                WearableNotificationBridge.cancelWearableTestAlert(appContext)
+                WearableNotificationBridge.notifyWristTestAcknowledged()
+            }
         }
     }
 
     companion object {
         const val ACTION_STOP_TIMER = "com.liquidglass.timer.action.WEARABLE_STOP_TIMER"
         const val ACTION_ADD_ONE_MINUTE = "com.liquidglass.timer.action.WEARABLE_ADD_ONE_MINUTE"
+        const val ACTION_STOP_WEARABLE_TEST = "com.liquidglass.timer.action.WEARABLE_STOP_TEST"
     }
 }

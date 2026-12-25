@@ -67,6 +67,7 @@ data class TimerUiState(
     val glassOpacity: Int = GlassomTokens.Optics.APP_OPACITY, // 0..100 (%) — GlassomUI 4.0.0 app default 22%
     val rearDisplayEnabled: Boolean = true,
     val wearableBridgeEnabled: Boolean = true,
+    val wearableRepeatIntervalSeconds: Int = DEFAULT_WEARABLE_REPEAT_SECONDS, // 0 = once, 5/10/15s repeat
     val isTestingVibration: Boolean = false,
     val expectedEndTimeMillis: Long? = null
 ) {
@@ -103,6 +104,13 @@ data class TimerUiState(
         get() = "${vibrationPattern.displayName} · ${vibrationIntensity}%"
 
     companion object {
+        const val DEFAULT_WEARABLE_REPEAT_SECONDS = 5
+        val WEARABLE_CONTINUOUS_INTERVAL_OPTIONS: List<Int> = listOf(3, 5, 10, 15)
+        val WEARABLE_REPEAT_OPTIONS: List<Int> = listOf(0) + WEARABLE_CONTINUOUS_INTERVAL_OPTIONS
+
+        fun normalizeWearableRepeatSeconds(seconds: Int): Int =
+            if (seconds in WEARABLE_REPEAT_OPTIONS) seconds else DEFAULT_WEARABLE_REPEAT_SECONDS
+
         // Default "톡톡 톡 토옥" pattern: alternating [off, on, off, on, ...]
         val DEFAULT_CUSTOM_TIMINGS: List<Long> = listOf(
             0L, 95L, 95L, 95L, 240L, 110L, 220L, 380L
