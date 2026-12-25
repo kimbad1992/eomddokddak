@@ -5,7 +5,7 @@ import com.liquidglass.timer.model.LiquidThemePalette
 import com.liquidglass.timer.model.VibrationPattern
 import com.liquidglass.timer.model.decodeTimings
 import com.liquidglass.timer.model.encodeTimings
-import dev.glassomui.GlassomTokens
+import dev.glassomui.GlassStyle
 
 class TimerPreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(
@@ -29,9 +29,17 @@ class TimerPreferences(context: Context) {
         get() = LiquidThemePalette.fromId(prefs.getString(KEY_THEME_PALETTE, null))
         set(value) = prefs.edit().putString(KEY_THEME_PALETTE, value.id).apply()
 
+    var glassStyle: GlassStyle
+        get() = GlassStyle.entries.firstOrNull { it.name == prefs.getString("glass_style", null) }
+            ?: GlassStyle.Prism
+        set(value) = prefs.edit().putString("glass_style", value.name).apply()
+
+    private val opacityKey: String
+        get() = if (glassStyle == GlassStyle.Dew) "dew_opacity" else KEY_GLASS_OPACITY
+
     var glassOpacity: Int
-        get() = prefs.getInt(KEY_GLASS_OPACITY, GlassomTokens.Optics.APP_OPACITY).coerceIn(0, 100)
-        set(value) = prefs.edit().putInt(KEY_GLASS_OPACITY, value.coerceIn(0, 100)).apply()
+        get() = prefs.getInt(opacityKey, glassStyle.defaultOpacity).coerceIn(0, 100)
+        set(value) = prefs.edit().putInt(opacityKey, value.coerceIn(0, 100)).apply()
 
     var rearDisplayEnabled: Boolean
         get() = prefs.getBoolean(KEY_REAR_DISPLAY_ENABLED, true)

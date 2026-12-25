@@ -31,6 +31,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import dev.glassomui.GlassStyle
+import dev.glassomui.drawDewThumb
 import dev.glassomui.GlassOptics
 import dev.glassomui.GlassomTokens
 import dev.glassomui.LocalGlassomBackdrop
@@ -39,8 +41,8 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Dual-handle GlassomUI 3.5.0 optical range slider (for A–B audio loop selection).
- * Uses GlassomUI 3.5.0 `SLIDER_TRACK_DP` (6.2dp) rail geometry paired with `GlassOptics.Role.KNOB`
+ * Dual-handle GlassomUI 4.0.0 optical range slider (for A–B audio loop selection).
+ * Uses GlassomUI 4.0.0 `SLIDER_TRACK_DP` (6.2dp) rail geometry paired with `GlassOptics.Role.KNOB`
  * crystal lens handles for start/end audio segment trimming.
  */
 @Composable
@@ -84,7 +86,8 @@ fun GlassomRangeSlider(
         }
     }
 
-    val knobWidthDp = 44f
+    val dew = state?.glassStyle == GlassStyle.Dew
+    val knobWidthDp = if (dew) 37f else 44f
     val knobHeightDp = 30f
     val shadowPadDp = 6f
 
@@ -97,7 +100,7 @@ fun GlassomRangeSlider(
                     trackOrigin = coords.positionInRoot() - state.rootOrigin
                 }
             }
-            .pointerInput(enabled) {
+            .pointerInput(enabled, dew) {
                 if (!enabled) return@pointerInput
                 detectTapGestures { pos ->
                     val inset = (knobWidthDp * 0.5f + shadowPadDp) * density
@@ -116,7 +119,7 @@ fun GlassomRangeSlider(
                     }
                 }
             }
-            .pointerInput(enabled) {
+            .pointerInput(enabled, dew) {
                 if (!enabled) return@pointerInput
                 detectHorizontalDragGestures(
                     onDragStart = { pos ->
@@ -161,6 +164,13 @@ fun GlassomRangeSlider(
         val segStartX = startX + (endX - startX) * startFraction
         val segEndX = startX + (endX - startX) * endFraction
 
+        if (dew) {
+            drawLine(palette.ink.copy(alpha = .1f), Offset(startX, cy), Offset(endX, cy), trackH)
+            drawLine(palette.progress, Offset(segStartX, cy), Offset(segEndX, cy), trackH)
+            drawDewThumb(segStartX)
+            drawDewThumb(segEndX)
+            return@Canvas
+        }
         var bmp = trackBmpHolder[0]
         if (bmp == null || bmp.width != w || bmp.height != h) {
             bmp?.recycle()

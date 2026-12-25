@@ -1,5 +1,6 @@
 package com.liquidglass.timer.model
 
+import dev.glassomui.GlassStyle
 import dev.glassomui.GlassomTokens
 import java.util.Locale
 import kotlin.math.ceil
@@ -62,7 +63,8 @@ data class TimerUiState(
     val vibrationPattern: VibrationPattern = VibrationPattern.RHYTHM,
     val customVibrationTimings: List<Long> = DEFAULT_CUSTOM_TIMINGS,
     val themePalette: LiquidThemePalette = LiquidThemePalette.CRYSTAL_LIGHT,
-    val glassOpacity: Int = GlassomTokens.Optics.APP_OPACITY, // 0..100 (%) — GlassomUI 3.4.0 app default 22%
+    val glassStyle: GlassStyle = GlassStyle.Prism,
+    val glassOpacity: Int = GlassomTokens.Optics.APP_OPACITY, // 0..100 (%) — GlassomUI 4.0.0 app default 22%
     val rearDisplayEnabled: Boolean = true,
     val wearableBridgeEnabled: Boolean = true,
     val isTestingVibration: Boolean = false,

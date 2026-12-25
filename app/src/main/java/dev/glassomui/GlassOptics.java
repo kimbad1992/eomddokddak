@@ -10,7 +10,7 @@ import android.os.Build;
 import android.util.Log;
 
 /**
- * GlassomUI 3.5 Hardware-Accelerated Optical Engine for Android (API 33+ AGSL RuntimeShader).
+ * GlassomUI 4.0.0 Hardware-Accelerated Optical Engine for Android (API 33+ AGSL RuntimeShader).
  *
  * Supports:
  * 1. 4-shape full-body liquid-glass refraction (Slab, Squircle, Capsule, Circle) + TIR rim waveguides.
@@ -69,13 +69,20 @@ public final class GlassOptics {
     }
 
     /**
-     * Full GlassomUI 3.5 surface draw supporting 2-tier frosted layering (frostLevel 0..1)
+     * Full GlassomUI 4.0.0 surface draw supporting 2-tier frosted layering (frostLevel 0..1)
      * and Optical Tinted Liquid Glass (tintColor + tintAlpha 0..1).
      * Radius in canvas pixels (0 = full capsule). Foreground labels come after draw().
      */
     public void draw(Canvas canvas, RectF bounds, float radiusPx, int opacity, float frostLevel,
                      int tintColor, float tintAlpha, Role role,
                      boolean highContrast, boolean reduceTransparency, boolean darkInk) {
+        draw(canvas, bounds, radiusPx, opacity, frostLevel, tintColor, tintAlpha, role,
+                highContrast, reduceTransparency, darkInk, false);
+    }
+
+    public void draw(Canvas canvas, RectF bounds, float radiusPx, int opacity, float frostLevel,
+                     int tintColor, float tintAlpha, Role role, boolean highContrast,
+                     boolean reduceTransparency, boolean darkInk, boolean dew) {
         if (bounds.isEmpty()) return;
         final float half = .5f * Math.min(bounds.width(), bounds.height());
         final float r = radiusPx > 0 ? Math.min(radiusPx, half) : half;
@@ -91,7 +98,7 @@ public final class GlassOptics {
                 paint.setColor(darkInk ? Color.rgb(237, 244, 253) : Color.rgb(20, 38, 63));
             }
         } else if (engine != null && canvas.isHardwareAccelerated()) {
-            paint.setShader(engine.bind(canvas, bounds, density, r, amount, frost, tintColor, tintA, role, highContrast, !darkInk));
+            paint.setShader(engine.bind(canvas, bounds, density, r, amount, frost, tintColor, tintA, role, highContrast, !darkInk, dew));
         } else {
             final boolean nested = role == Role.SELECTION || role == Role.KNOB;
             paint.setShader(nested || (amount == 0 && frost == 0) ? sharp : (frost > 0.25f ? frosted : mist));
@@ -192,6 +199,7 @@ public final class GlassOptics {
             uniform float density;
             uniform float corner;
             uniform float veil;
+            uniform float dew;
             uniform float frostLevel;
             uniform float4 tintRgba;
             uniform float role;
@@ -322,6 +330,35 @@ public final class GlassOptics {
                 float2 n = edge / max(len, 0.001);
                 float sd = len + min(max(abs(a.x) - halfSize.x + r, abs(a.y) - halfSize.y + r), 0.0) - r;
                 float d = max(0.0, -sd);
+
+                // GlassomUI 4.0 dewFrag / glassTone, sampled from the Android scene layers.
+                if (dew > 0.5) {
+                    float side = min(size.x, size.y);
+                    float big = smoothstep(60.0, 106.0, side);
+                    float topLayer = step(0.9, frostLevel);
+                    float haze = max(max(topLayer, contrast), min(1.0, 2.0 * veil));
+                    float solid = max(max(0.3 * topLayer, 0.72 * contrast), 2.0 * veil - 1.0);
+                    float k = side * mix(1.0, 0.75, haze);
+                    float t = max(0.0, 1.0 - d / max(0.001, min(20.0, 0.36 * k)));
+                    float shift = min(60.0, 0.65 * k) * (1.0 - sqrt(max(0.0, 1.0 - t*t)));
+                    float2 samplePos = p - n * shift;
+                    float3 base = mix(readSharp(samplePos), readSoft(samplePos), big * haze);
+                    float3 c = mix(base, readFrost(samplePos), mix(0.72, 0.775, big) * haze);
+                    float3 weights = float3(0.2126, 0.7152, 0.0722);
+                    float l = dot(c, weights);
+                    float3 hue = c - l;
+                    float3 clearTone = 0.1255 + 0.957 * (l + 1.11 * hue);
+                    float dark = 0.1255 + l * (mix(1.0, 0.984, big) - mix(0.40, 0.635, big) * l);
+                    float lit = mix(0.5216 + 0.47*l, 0.5294 + l*(0.53 - 0.063*l), big);
+                    float3 regular = darkMode > 0.5 ? dark + mix(1.12, 0.98, big)*hue : lit + 0.95*hue;
+                    float3 wall = darkMode > 0.5 ? float3(27,28,32)/255.0 : float3(244,245,249)/255.0;
+                    c = mix(clamp(mix(clearTone, regular, haze), 0.0, 1.0), wall, solid);
+                    float up = n.y*n.y;
+                    float cap = up*up*up*up;
+                    float shine = 0.25*max(0.0, 1.0-d/1.3)*(0.65*up+0.35*cap*cap) + 0.1*exp(-d/2.2)*cap;
+                    c += shine * mix(1.0 + 1.2*dot(c, weights), darkMode > 0.5 ? 0.55 : 0.4, haze) * (1.0-0.7*solid);
+                    return half4(mix(c, tintRgba.rgb, tintRgba.a), 1.0);
+                }
 
                 bool selection = role >= 0.5 && role < 1.5;
                 bool knob = role >= 1.5 && role < 2.5;
@@ -721,7 +758,8 @@ public final class GlassOptics {
         }
 
         Shader bind(Canvas canvas, RectF b, float density, float r, float amount, float frostLevel,
-                    int tintColor, float tintAlpha, Role role, boolean contrast, boolean darkMode) {
+                    int tintColor, float tintAlpha, Role role, boolean contrast, boolean darkMode, boolean dew) {
+            shader.setFloatUniform("dew", dew ? 1f : 0f);
             shader.setFloatUniform("paneRect", b.left, b.top, b.width(), b.height());
             shader.setFloatUniform("sceneSize", canvas.getWidth(), canvas.getHeight());
             shader.setFloatUniform("density", density);

@@ -74,7 +74,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Dedicated GlassomUI 3.5.1 multi-undo toast for deleted alarms.
+ * Dedicated GlassomUI 4.0.0 multi-undo toast for deleted alarms.
  * Renders with real Layer-2 frosted AGSL refraction inside [dev.glassomui.GlassomBackdrop],
  * displays how many alarms can be undone, supports sequential one-by-one undo or restore-all,
  * swipe-to-dismiss, and a smooth countdown bar that resets on each delete/undo action.

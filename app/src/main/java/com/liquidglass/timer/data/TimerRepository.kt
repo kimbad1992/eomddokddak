@@ -6,6 +6,7 @@ import com.liquidglass.timer.model.LiquidThemePalette
 import com.liquidglass.timer.model.TimerStatus
 import com.liquidglass.timer.model.TimerUiState
 import com.liquidglass.timer.model.VibrationPattern
+import dev.glassomui.GlassStyle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,6 +47,7 @@ object TimerRepository {
                     vibrationPattern = loaded.vibrationPattern,
                     customVibrationTimings = loaded.customVibrationTimings,
                     themePalette = loaded.themePalette,
+                    glassStyle = loaded.glassStyle,
                     glassOpacity = loaded.glassOpacity,
                     rearDisplayEnabled = loaded.rearDisplayEnabled,
                     wearableBridgeEnabled = loaded.wearableBridgeEnabled
@@ -56,6 +58,7 @@ object TimerRepository {
                     vibrationPattern = loaded.vibrationPattern,
                     customVibrationTimings = loaded.customVibrationTimings,
                     themePalette = loaded.themePalette,
+                    glassStyle = loaded.glassStyle,
                     glassOpacity = loaded.glassOpacity,
                     rearDisplayEnabled = loaded.rearDisplayEnabled,
                     wearableBridgeEnabled = loaded.wearableBridgeEnabled
@@ -116,6 +119,13 @@ object TimerRepository {
     fun setThemePalette(palette: LiquidThemePalette) {
         prefs?.themePalette = palette
         _state.update { it.copy(themePalette = palette) }
+    }
+
+    fun setGlassStyle(style: GlassStyle) {
+        val settings = prefs ?: return
+        settings.glassStyle = style
+        val opacity = settings.glassOpacity
+        _state.update { it.copy(glassStyle = style, glassOpacity = opacity) }
     }
 
     fun setGlassOpacity(opacityPercent: Int) {

@@ -13,6 +13,7 @@ import com.liquidglass.timer.model.VibrationPattern
 import com.liquidglass.timer.rear.RearDisplayController
 import com.liquidglass.timer.service.TimerForegroundService
 import com.liquidglass.timer.service.WearableNotificationBridge
+import dev.glassomui.GlassStyle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -101,6 +102,8 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
             TimerForegroundService.sendAction(appContext, TimerForegroundService.ACTION_REFRESH_ALERT)
         }
     }
+
+    fun selectGlassStyle(style: GlassStyle) = TimerRepository.setGlassStyle(style)
 
     fun updateGlassOpacity(opacityPercent: Int) {
         TimerRepository.setGlassOpacity(opacityPercent)

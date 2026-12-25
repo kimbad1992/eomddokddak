@@ -69,6 +69,8 @@ import com.liquidglass.timer.ui.theme.rememberThemeWallpaper
 import com.liquidglass.timer.ui.theme.toGlassomThemeSpec
 import com.liquidglass.timer.update.UpdatePhase
 import com.liquidglass.timer.update.UpdateUiState
+import dev.glassomui.GlassStyle
+import dev.glassomui.GlassomSegment
 import dev.glassomui.GlassomBackdrop
 import dev.glassomui.GlassomButton
 import dev.glassomui.GlassomButtonVariant
@@ -115,6 +117,7 @@ fun MainAppShell(
     onTimerPlayCustomPreview: (List<Long>) -> Unit,
     onTimerTogglePreview: () -> Unit,
     onSelectThemePalette: (LiquidThemePalette) -> Unit,
+    onSelectGlassStyle: (GlassStyle) -> Unit,
     onGlassOpacityChange: (Int) -> Unit,
     onToggleRearDisplay: () -> Unit,
     onToggleWearableBridge: (Boolean) -> Unit = {},
@@ -203,6 +206,7 @@ fun MainAppShell(
     GlassomBackdrop(
         modifier = modifier.fillMaxSize(),
         darkTheme = themeSpec.darkTheme,
+        glassStyle = timerState.glassStyle,
         opacityPercent = timerState.glassOpacity,
         wallpaper = themeWallpaper,
         preset = themeSpec.preset,
@@ -280,7 +284,7 @@ fun MainAppShell(
                     }
 
                     GlassomIconButton(
-                        contentDescription = "테마 및 유리 불투명도",
+                        contentDescription = "테마 및 유리 스타일",
                         onClick = {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                             showThemeSheet = true
@@ -472,7 +476,7 @@ fun MainAppShell(
         // 1. Theme & Glass Opacity Sheet
         GlassomSheet(
             visible = showThemeSheet,
-            title = "테마 · 유리 불투명도",
+            title = "테마 · 유리 스타일",
             onDismiss = { showThemeSheet = false },
             closeIcon = {
                 Icon(
@@ -507,6 +511,12 @@ fun MainAppShell(
             }
 
             if (!timerState.themePalette.isMinimal) {
+                GlassomSegment(
+                    options = GlassStyle.entries.map { it.name },
+                    selectedIndex = timerState.glassStyle.ordinal,
+                    onSelect = { onSelectGlassStyle(GlassStyle.entries[it]) },
+                    modifier = Modifier.fillMaxWidth()
+                )
                 GlassomSlider(
                     label = "불투명도",
                     value = timerState.glassOpacity.toFloat(),

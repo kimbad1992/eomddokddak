@@ -41,14 +41,16 @@
   - `kimbad1992/eomddokddak` 최신 릴리즈(`releases/latest`)를 앱 시작 시 자동 확인(3시간 주기, 설정에서 수동 전환 가능)
   - 새 SemVer 태그 감지 시 릴리즈 노트 표시 → 스트리밍 APK 다운로드(선택적 `SHA256SUMS` 무결성 검증) → 인앱 `FileProvider` 설치 화면 자동 실행
 
-### GlassomUI 3.5.1 · 공식 Android 키트 및 샤오미 18 프로 맥스 특화 기능
-- **GlassomUI 3.5.1 공식 Android 키트 (`dev.glassomui.GlassomTokens` + `GlassOptics` + `GlassomScene` + `GlassomComposeKit`)**:
+### GlassomUI 4.0.0 · 공식 Android 키트 및 샤오미 18 프로 맥스 특화 기능
+- 테마 설정에서 Prism과 Dew를 전환할 수 있습니다. Prism은 기존 불투명도(초기 22%)를 사용하고, Dew는 50%로 시작합니다. 스타일별 마지막 불투명도와 선택한 스타일은 재실행 후에도 유지됩니다.
+- Dew는 GlassomUI v4.0.0 웹 셰이더를 Android AGSL로 이식하고 Compose로 조작부를 구현했습니다.
+- **GlassomUI 4.0.0 공식 Android 키트 (`dev.glassomui.GlassomTokens` + `GlassOptics` + `GlassomScene` + `GlassomComposeKit`)**:
   - 4-셰이더 AGSL 파이프라인(`sharp` / `mist 2.35dp` / `frosted 9.5dp` / `illumination 5.2dp`) + `LocalGlassomLayerDepth` 자동 2단 프로스티드 레이어링(기본 1중 카드/도크 `22%` 초투명, 최상단 `GlassomSheet` `+22%` 프로스티드, 카드 내 중첩 버튼 `+14%` 프로스티드)
   - 4방향 통합 AGSL 스크롤 경계 프로그레시브 블러·페이드(상/하/좌/우) 및 중앙 배치 컴팩트 모달 시트(`GlassomSheet`) + 독립 스크림 페이드 전환
   - 부드러운 테마 크로스페이드 전환 및 공식 Prism 컨트롤 전면 적용(`GlassomSwitch`, `GlassomSlider`, `GlassomPillNav`, `GlassomButton`, `GlassomChoicePill`, `GlassomToast`)
 - **9종 테마**: 초투명 라이트 글래스(**`크리스탈`**, 기본값 · `22%` 불투명도) + 다크 글래스(**`다크 글래스`**) + 테마별 전용 광학 배경 컬러 리퀴드 글래스 5종(`오로라`, `선셋`, `에메랄드`, `사쿠라`, `사파이어`) + 미니멀리즘 단색 2종(`모노 블랙`, `모노 화이트`)
 - **하이퍼 아일랜드(Hyper Island)**: 타이머 진행/완료 및 알람 울림/스누즈 실시간 캡슐·카드 (`Android 16+ Live Updates` + `miui.focus.param`)
-- **후면 디스플레이(`976×596`)**: 표준 Android `DisplayManager` + `ActivityOptions.setLaunchDisplayId` 기반 전용 가로 UI (`RearTimerActivity`, GlassomUI 3.5.1 `GlassomBackdrop` 적용 및 미션 필수 알람 시 후면 우회 해제 차단)
+- **후면 디스플레이(`976×596`)**: 표준 Android `DisplayManager` + `ActivityOptions.setLaunchDisplayId` 기반 전용 가로 UI (`RearTimerActivity`, GlassomUI 4.0.0 `GlassomBackdrop` 적용 및 미션 필수 알람 시 후면 우회 해제 차단)
 
 ## 빌드 및 실행
 

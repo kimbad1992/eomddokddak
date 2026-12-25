@@ -57,6 +57,7 @@ import com.liquidglass.timer.service.TimerForegroundService
 import com.liquidglass.timer.ui.theme.LiquidGlassTimerTheme
 import com.liquidglass.timer.ui.theme.rememberThemeWallpaper
 import com.liquidglass.timer.ui.theme.toGlassomThemeSpec
+import dev.glassomui.GlassStyle
 import dev.glassomui.GlassomBackdrop
 import dev.glassomui.GlassomButton
 import dev.glassomui.GlassomButtonVariant
@@ -64,7 +65,7 @@ import dev.glassomui.LocalGlassomPalette
 
 /**
  * Dedicated compact landscape UI rendered on the Xiaomi 18 Pro Max Rear Display
- * (976 x 596 OLED, displayId=1) powered by official GlassomUI 3.4.0 [GlassomBackdrop].
+ * (976 x 596 OLED, displayId=1) powered by official GlassomUI 4.0.0 [GlassomBackdrop].
  */
 class RearTimerActivity : ComponentActivity() {
 
@@ -93,6 +94,7 @@ class RearTimerActivity : ComponentActivity() {
                     RearAlarmRingingScreen(
                         ringing = activeAlarm,
                         themePalette = uiState.themePalette,
+                        glassStyle = uiState.glassStyle,
                         glassOpacity = uiState.glassOpacity,
                         onDismiss = {
                             AlarmForegroundService.sendAction(
@@ -171,6 +173,7 @@ class RearTimerActivity : ComponentActivity() {
 private fun RearAlarmRingingScreen(
     ringing: ActiveRingingAlarm,
     themePalette: LiquidThemePalette,
+    glassStyle: GlassStyle,
     glassOpacity: Int,
     onDismiss: () -> Unit,
     onSnooze: () -> Unit
@@ -183,6 +186,7 @@ private fun RearAlarmRingingScreen(
     GlassomBackdrop(
         modifier = Modifier.fillMaxSize(),
         darkTheme = spec.darkTheme,
+        glassStyle = glassStyle,
         opacityPercent = glassOpacity,
         wallpaper = themeWallpaper,
         preset = spec.preset,
@@ -352,6 +356,7 @@ private fun RearTimerScreen(
     GlassomBackdrop(
         modifier = Modifier.fillMaxSize(),
         darkTheme = spec.darkTheme,
+        glassStyle = uiState.glassStyle,
         opacityPercent = uiState.glassOpacity,
         wallpaper = themeWallpaper,
         preset = spec.preset,

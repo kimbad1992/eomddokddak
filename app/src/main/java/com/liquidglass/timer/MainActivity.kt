@@ -133,6 +133,7 @@ class MainActivity : ComponentActivity() {
                     onTimerPlayCustomPreview = timerViewModel::playCustomTimingsPreview,
                     onTimerTogglePreview = timerViewModel::togglePreviewVibration,
                     onSelectThemePalette = timerViewModel::selectThemePalette,
+                    onSelectGlassStyle = timerViewModel::selectGlassStyle,
                     onGlassOpacityChange = timerViewModel::updateGlassOpacity,
                     onToggleRearDisplay = timerViewModel::toggleRearDisplay,
                     onToggleWearableBridge = timerViewModel::setWearableBridgeEnabled,

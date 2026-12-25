@@ -122,7 +122,7 @@ private enum class AlarmEditorSection(
 }
 
 /**
- * GlassomUI 3.5.1 Alarm Editor Sheet (`GlassomSheet`, Layer 2 top-most 9.5dp frosted glass):
+ * GlassomUI 4.0.0 Alarm Editor Sheet (`GlassomSheet`, Layer 2 top-most 9.5dp frosted glass):
  * - Automatically elevates opacity (+22%) and frosted blur (9.5dp) via official `GlassomSheet`
  * - Clearly separated section cards with icon headers, live status summaries, and a pinned
  *   quick-jump navigation bar so users can jump straight to any category with one tap.

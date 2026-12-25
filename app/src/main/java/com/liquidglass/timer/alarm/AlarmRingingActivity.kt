@@ -74,6 +74,7 @@ import com.liquidglass.timer.ui.theme.LiquidGlassTimerTheme
 import com.liquidglass.timer.ui.theme.rememberThemeWallpaper
 import com.liquidglass.timer.ui.theme.toGlassomThemeSpec
 import dev.glassomui.GlassOptics
+import dev.glassomui.GlassStyle
 import dev.glassomui.GlassomBackdrop
 import dev.glassomui.GlassomBadge
 import dev.glassomui.GlassomBadgeTone
@@ -91,7 +92,7 @@ import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
- * Full-screen lockscreen-capable ringing UI built with GlassomUI 3.4.0 [GlassomBackdrop]:
+ * Full-screen lockscreen-capable ringing UI built with GlassomUI 4.0.0 [GlassomBackdrop]:
  * - Pre-deadline simple snooze / slide dismiss
  * - Wake-Up Missions (NFC / Walk / Shake / Math / Memory) + 20s quiet window
  * - Automatic front-camera wake-up verification capture on dismissal (saved to Alarm Wake Log)
@@ -149,6 +150,7 @@ class AlarmRingingActivity : ComponentActivity() {
                         AlarmRingingScreen(
                             ringing = active,
                             themePalette = timerState.themePalette,
+                            glassStyle = timerState.glassStyle,
                             glassOpacity = timerState.glassOpacity,
                             isCapturingWakePhoto = isCapturingWakePhoto && capturingAlarmId == active.alarm.id,
                             onMissionUserActive = {
@@ -256,6 +258,7 @@ class AlarmRingingActivity : ComponentActivity() {
 private fun AlarmRingingScreen(
     ringing: ActiveRingingAlarm,
     themePalette: LiquidThemePalette,
+    glassStyle: GlassStyle,
     glassOpacity: Int,
     isCapturingWakePhoto: Boolean,
     onMissionUserActive: () -> Unit,
@@ -284,6 +287,7 @@ private fun AlarmRingingScreen(
     GlassomBackdrop(
         modifier = Modifier.fillMaxSize(),
         darkTheme = spec.darkTheme,
+        glassStyle = glassStyle,
         opacityPercent = glassOpacity,
         wallpaper = themeWallpaper,
         preset = spec.preset,

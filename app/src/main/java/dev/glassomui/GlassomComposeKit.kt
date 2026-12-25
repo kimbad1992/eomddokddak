@@ -71,6 +71,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -104,7 +108,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * GlassomUI 3.5 Official Jetpack Compose Design System Kit.
+ * GlassomUI 4.0.0 Official Jetpack Compose Design System Kit.
  *
  * Assembly-First Lock:
  * - Wrap every screen in [GlassomBackdrop]. It automatically creates and binds [GlassomScene]
@@ -216,6 +220,7 @@ class GlassomBackdropState(
         internal set
 
     var darkTheme by mutableStateOf(true)
+    var glassStyle by mutableStateOf(GlassStyle.Prism)
     var opacityPercent by mutableIntStateOf(GlassomTokens.Optics.APP_OPACITY)
     var highContrast by mutableStateOf(false)
     var reduceTransparency by mutableStateOf(false)
@@ -330,7 +335,8 @@ private fun rememberAnimatedGlassomPalette(
 fun GlassomBackdrop(
     modifier: Modifier = Modifier,
     darkTheme: Boolean = true,
-    opacityPercent: Int = GlassomTokens.Optics.APP_OPACITY,
+    glassStyle: GlassStyle = GlassStyle.Prism,
+    opacityPercent: Int = glassStyle.defaultOpacity,
     wallpaper: Bitmap? = null,
     preset: GlassomScene.Preset = GlassomScene.Preset.AZURE,
     brand: GlassomBrandSlots = GlassomBrandSlots(),
@@ -344,6 +350,7 @@ fun GlassomBackdrop(
     var lastBuiltSize by remember { mutableStateOf(Pair(0, 0)) }
     val transitionAnim = remember { Animatable(1f) }
 
+    state.glassStyle = glassStyle
     state.opacityPercent = opacityPercent.coerceIn(0, 100)
     state.highContrast = highContrast
     if (state.sceneRevision == 0) {
@@ -426,7 +433,7 @@ fun GlassomBackdrop(
 }
 
 /**
- * Binds real hardware-accelerated GlassOptics 3.5 AGSL refraction to any GlassomUI surface.
+ * Binds real hardware-accelerated GlassOptics AGSL refraction to any GlassomUI surface.
  * Automatically promotes nested panes ([LocalGlassomLayerDepth] > 0) to Layer 2 frosted glass
  * unless [frostLevel] is explicitly overridden, and supports Optical Tinted Liquid Glass via
  * [tintColor] + [tintAlpha].
@@ -474,9 +481,21 @@ fun Modifier.glassomPane(
             val oy = originInRoot.y
             rect.set(ox, oy, ox + size.width, oy + size.height)
             val radPx = if (radiusDp >= 500.dp) 0f else with(density) { radiusDp.toPx() }
+            val dew = state.glassStyle == GlassStyle.Dew && !state.reduceTransparency
+            if (dew && (role == GlassOptics.Role.SELECTION || (depth > 0 && role == GlassOptics.Role.PANE))) {
+                val fill = when {
+                    tintAlpha > 0f -> tintColor.copy(alpha = tintAlpha)
+                    role == GlassOptics.Role.SELECTION -> Color.Black.copy(alpha = if (state.darkTheme) .27f else .08f)
+                    state.darkTheme -> Color.White.copy(alpha = .10f)
+                    else -> Color.Black.copy(alpha = .06f)
+                }
+                val radius = if (radPx > 0f) radPx else size.minDimension / 2f
+                drawRoundRect(fill, cornerRadius = CornerRadius(radius))
+                return@drawBehind
+            }
             val autoNested = frostLevel == null && depth > 0 && role == GlassOptics.Role.PANE && tintAlpha <= 0.001f
             val resolvedFrost = frostLevel ?: if (autoNested) GlassomTokens.Optics.LAYER2_NESTED_FROST else 0f
-            val op = opacityOverride ?: if (autoNested) {
+            val op = if (dew) state.opacityPercent else opacityOverride ?: if (autoNested) {
                 (state.opacityPercent + GlassomTokens.Optics.LAYER2_NESTED_BOOST).coerceAtMost(72)
             } else {
                 state.opacityPercent
@@ -486,7 +505,7 @@ fun Modifier.glassomPane(
             val prevOptics = state.previousOptics
             val prevScene = state.previousScene
             val isCrossfading = prevOptics != null && prevScene != null && prevScene.isReady && progress < 0.999f
-            val needsReadabilityTint = includeDarkTint && resolvedFrost < 0.25f && tintAlpha <= 0.001f &&
+            val needsReadabilityTint = !dew && includeDarkTint && resolvedFrost < 0.25f && tintAlpha <= 0.001f &&
                 role != GlassOptics.Role.SELECTION && role != GlassOptics.Role.KNOB
 
             drawIntoCanvas { canvas ->
@@ -506,7 +525,7 @@ fun Modifier.glassomPane(
                         role,
                         state.highContrast,
                         state.previousReduceTransparency,
-                        !state.previousDarkTheme,
+                        !state.previousDarkTheme, dew,
                     )
                     if (needsReadabilityTint) {
                         prevScene!!.drawReadabilityTint(nc, rect, radPx, op, state.highContrast)
@@ -525,7 +544,7 @@ fun Modifier.glassomPane(
                             role,
                             state.highContrast,
                             state.reduceTransparency,
-                            !state.darkTheme,
+                            !state.darkTheme, dew,
                         )
                         if (needsReadabilityTint) {
                             state.scene.drawReadabilityTint(nc, rect, radPx, op, state.highContrast)
@@ -544,7 +563,7 @@ fun Modifier.glassomPane(
                         role,
                         state.highContrast,
                         state.reduceTransparency,
-                        !state.darkTheme,
+                        !state.darkTheme, dew,
                     )
                     if (needsReadabilityTint) {
                         state.scene.drawReadabilityTint(nc, rect, radPx, op, state.highContrast)
@@ -1068,7 +1087,7 @@ fun GlassomSlider(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
         )
-        GlassomPrismSliderTrack(
+        GlassomSliderTrack(
             fraction = fraction,
             accentColor = palette.progress,
             darkTheme = palette.isDark,
@@ -1090,7 +1109,7 @@ fun GlassomSlider(
 }
 
 @Composable
-private fun GlassomPrismSliderTrack(
+private fun GlassomSliderTrack(
     fraction: Float,
     accentColor: Color,
     darkTheme: Boolean,
@@ -1126,6 +1145,15 @@ private fun GlassomPrismSliderTrack(
     ) {
         @Suppress("UNUSED_VARIABLE")
         val rev = state?.sceneRevision ?: 0
+        if (state?.glassStyle == GlassStyle.Dew) {
+            val inset = 32.dp.toPx()
+            val x = inset + (size.width - 2 * inset) * fraction
+            val rail = if (darkTheme) Color.White.copy(alpha = .09f) else Color.Black.copy(alpha = .1f)
+            drawLine(rail, Offset(inset, center.y), Offset(size.width - inset, center.y), 6.dp.toPx(), StrokeCap.Round)
+            drawLine(accentColor, Offset(inset, center.y), Offset(x, center.y), 6.dp.toPx(), StrokeCap.Round)
+            drawDewThumb(x)
+            return@Canvas
+        }
         drawIntoCanvas { canvas ->
             val nc = canvas.nativeCanvas
             val optics = state?.optics ?: fallbackOptics
@@ -1186,6 +1214,15 @@ fun GlassomSwitch(
     ) {
         @Suppress("UNUSED_VARIABLE")
         val rev = state?.sceneRevision ?: 0
+        if (state?.glassStyle == GlassStyle.Dew) {
+            val off = if (palette.isDark) Color(0x4DEBEBF5) else Color(0x4D3C3C43)
+            val width = 63.dp.toPx()
+            val height = 28.dp.toPx()
+            drawRoundRect(if (checked) palette.progress else off,
+                Offset(center.x - width / 2, center.y - height / 2), Size(width, height), CornerRadius(height / 2))
+            drawDewThumb(center.x + (pos - .5f) * 22.dp.toPx())
+            return@Canvas
+        }
         drawIntoCanvas { canvas ->
             val nc = canvas.nativeCanvas
             val optics = state?.optics ?: fallbackOptics
@@ -1539,4 +1576,17 @@ fun GlassomBadge(
     ) {
         Text(text = text, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Bold)
     }
+}
+
+enum class GlassStyle(val defaultOpacity: Int) {
+    Prism(GlassomTokens.Optics.APP_OPACITY),
+    Dew(GlassomTokens.Optics.DEFAULT_OPACITY)
+}
+
+internal fun DrawScope.drawDewThumb(x: Float) {
+    val thumb = Size(37.dp.toPx(), 24.dp.toPx())
+    val origin = Offset(x - thumb.width / 2, center.y - thumb.height / 2)
+    val radius = CornerRadius(thumb.height / 2)
+    drawRoundRect(Color.Black.copy(alpha = .17f), origin + Offset(0f, 1.dp.toPx()), thumb, radius)
+    drawRoundRect(Color.White, origin, thumb, radius)
 }

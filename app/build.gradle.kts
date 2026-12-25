@@ -6,7 +6,11 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-val keystorePropsFile = rootProject.file("keystore.properties")
+val localSettings = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+}
+val signingDir = localSettings.getProperty("releaseSigningDir")?.let { rootProject.file(it) }
+val keystorePropsFile = (signingDir ?: rootProject.projectDir).resolve("keystore.properties")
 val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) {
         keystorePropsFile.inputStream().use { load(it) }
@@ -21,8 +25,8 @@ android {
         applicationId = "com.liquidglass.timer"
         minSdk = 31
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.3.1"
+        versionCode = 6
+        versionName = "1.4.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -32,7 +36,8 @@ android {
     signingConfigs {
         if (keystorePropsFile.exists()) {
             create("release") {
-                storeFile = file(keystoreProps.getProperty("storeFile"))
+                val configuredStore = file(keystoreProps.getProperty("storeFile"))
+                storeFile = signingDir?.resolve(configuredStore.name) ?: configuredStore
                 storePassword = keystoreProps.getProperty("storePassword")
                 keyAlias = keystoreProps.getProperty("keyAlias")
                 keyPassword = keystoreProps.getProperty("keyPassword")
