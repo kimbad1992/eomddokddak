@@ -33,7 +33,10 @@ data class UpdateUiState(
     val totalBytes: Long = 0L,
     val downloadedApkPath: String? = null,
     val message: String? = null,
-    val showAutoPromptDialog: Boolean = false
+    val showAutoPromptDialog: Boolean = false,
+    val releaseHistory: List<GitHubReleaseInfo> = emptyList(),
+    val isLoadingHistory: Boolean = false,
+    val historyError: String? = null
 )
 
 class AppUpdateViewModel(application: Application) : AndroidViewModel(application) {
@@ -41,6 +44,7 @@ class AppUpdateViewModel(application: Application) : AndroidViewModel(applicatio
     private val appContext = application.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private var activeJob: Job? = null
+    private var historyJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         UpdateUiState(
@@ -124,13 +128,45 @@ class AppUpdateViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun startDownloadAndInstall() {
-        val release = _uiState.value.availableRelease ?: return
+    fun loadReleaseHistory(forceRefresh: Boolean = false) {
+        val current = _uiState.value
+        if (current.isLoadingHistory) return
+        if (!forceRefresh && current.releaseHistory.isNotEmpty()) return
+
+        historyJob?.cancel()
+        _uiState.update { it.copy(isLoadingHistory = true, historyError = null) }
+
+        historyJob = viewModelScope.launch {
+            when (val result = AppUpdateManager.fetchReleaseHistory(perPage = 20)) {
+                is ReleaseHistoryResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            releaseHistory = result.releases,
+                            isLoadingHistory = false,
+                            historyError = null
+                        )
+                    }
+                }
+                is ReleaseHistoryResult.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            isLoadingHistory = false,
+                            historyError = result.message
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun startDownloadAndInstall(targetRelease: GitHubReleaseInfo? = null) {
+        val release = targetRelease ?: _uiState.value.availableRelease ?: return
         if (_uiState.value.phase == UpdatePhase.DOWNLOADING) return
 
         activeJob?.cancel()
         _uiState.update {
             it.copy(
+                availableRelease = release,
                 phase = UpdatePhase.DOWNLOADING,
                 downloadProgress = 0f,
                 downloadedBytes = 0L,

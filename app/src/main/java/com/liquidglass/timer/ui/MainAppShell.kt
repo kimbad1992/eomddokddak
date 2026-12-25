@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.liquidglass.timer.alarm.ActiveRingingAlarm
 import com.liquidglass.timer.alarm.AlarmItem
+import com.liquidglass.timer.alarm.AlarmLogCalculator
 import com.liquidglass.timer.alarm.AlarmLogEntry
 import com.liquidglass.timer.alarm.AlarmPermissionStatus
 import com.liquidglass.timer.alarm.AlarmPreviewConfig
@@ -81,6 +82,7 @@ import com.liquidglass.timer.ui.components.ThemeChoices
 import com.liquidglass.timer.ui.components.VibrationCustomizerSheet
 import com.liquidglass.timer.ui.theme.rememberThemeWallpaper
 import com.liquidglass.timer.ui.theme.toGlassomThemeSpec
+import com.liquidglass.timer.update.GitHubReleaseInfo
 import com.liquidglass.timer.update.UpdatePhase
 import com.liquidglass.timer.update.UpdateUiState
 import com.liquidglass.timer.viewmodel.WearableTestUiState
@@ -169,13 +171,17 @@ fun MainAppShell(
     onAlarmLiveTouchEnd: () -> Unit,
     onAlarmPlayCustomPreview: (List<Long>, Int) -> Unit,
     // Alarm wake log & permissions
+    lastReadLogId: Long = 0L,
+    onMarkAlarmLogsRead: () -> Unit = {},
     onDeleteAlarmLog: (Long) -> Unit,
     onClearAllAlarmLogs: () -> Unit,
     onRequestCameraPermission: () -> Unit,
     // Update & settings callbacks
     onToggleAutoUpdate: (Boolean) -> Unit,
     onCheckUpdateNow: () -> Unit,
+    onLoadReleaseHistory: (Boolean) -> Unit = {},
     onDownloadAndInstall: () -> Unit,
+    onDownloadRelease: (GitHubReleaseInfo) -> Unit = { onDownloadAndInstall() },
     onInstallDownloaded: () -> Unit,
     onDismissAutoUpdatePrompt: () -> Unit
 ) {
@@ -189,6 +195,7 @@ fun MainAppShell(
     var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
     var permissionsInitially by rememberSaveable { mutableStateOf(false) }
     var showWakeLogSheet by rememberSaveable { mutableStateOf(false) }
+    var sessionUnreadLogIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var moreAlarmId by remember { mutableStateOf<Long?>(null) }
     val moreAlarm = alarms.firstOrNull { it.id == moreAlarmId }
     var editingAlarm by remember { mutableStateOf<Pair<AlarmItem, Boolean>?>(null) }
@@ -324,11 +331,19 @@ fun MainAppShell(
                     }
 
                     Box {
-                        val count = alarmLogs.size.takeIf { it > 0 }
+                        val unreadCount = remember(alarmLogs, lastReadLogId) {
+                            AlarmLogCalculator.countUnread(alarmLogs, lastReadLogId)
+                        }
+                        val count = unreadCount.takeIf { it > 0 }
                         GlassomIconButton(
-                            contentDescription = if (count == null) "알람 기상 로그" else "기상 로그 ${count}건",
+                            contentDescription = if (count == null) "알람 기상 로그" else "읽지 않은 기상 로그 ${count}건",
                             onClick = {
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                sessionUnreadLogIds = alarmLogs
+                                    .filter { it.id > lastReadLogId }
+                                    .map { it.id }
+                                    .toSet()
+                                onMarkAlarmLogsRead()
                                 showWakeLogSheet = true
                             }
                         ) {
@@ -729,14 +744,23 @@ fun MainAppShell(
         )
 
         // 3. Alarm Wake-Up Log Sheet (Snooze count, delay minutes, exact wake time, front-camera photo)
+        LaunchedEffect(showWakeLogSheet, alarmLogs) {
+            if (showWakeLogSheet && AlarmLogCalculator.countUnread(alarmLogs, lastReadLogId) > 0) {
+                onMarkAlarmLogsRead()
+            }
+        }
         AlarmWakeLogSheet(
             visible = showWakeLogSheet,
             logs = alarmLogs,
+            unreadLogIds = sessionUnreadLogIds,
             cameraGranted = permissionStatus.cameraGranted,
             onRequestCameraPermission = onRequestCameraPermission,
             onDeleteLog = onDeleteAlarmLog,
             onClearAllLogs = onClearAllAlarmLogs,
-            onDismiss = { showWakeLogSheet = false }
+            onDismiss = {
+                showWakeLogSheet = false
+                sessionUnreadLogIds = emptySet()
+            }
         )
 
         // 4. Settings & Auto-Update Sheet
@@ -762,7 +786,9 @@ fun MainAppShell(
             onRequestCameraPermission = onRequestCameraPermission,
             onToggleAutoUpdate = onToggleAutoUpdate,
             onCheckUpdateNow = onCheckUpdateNow,
+            onLoadReleaseHistory = onLoadReleaseHistory,
             onDownloadAndInstall = onDownloadAndInstall,
+            onDownloadRelease = onDownloadRelease,
             onInstallDownloaded = onInstallDownloaded,
             onDismiss = {
                 showSettingsSheet = false

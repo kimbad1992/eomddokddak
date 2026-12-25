@@ -5,6 +5,7 @@ import android.net.Uri
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,14 +15,18 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Refresh
@@ -41,16 +46,21 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.liquidglass.timer.alarm.AlarmPermissionHelper
 import com.liquidglass.timer.alarm.AlarmPermissionStatus
 import com.liquidglass.timer.model.TimerUiState
 import com.liquidglass.timer.update.AppUpdateManager
+import com.liquidglass.timer.update.GitHubReleaseInfo
+import com.liquidglass.timer.update.SemVerComparator
 import com.liquidglass.timer.update.UpdatePhase
 import com.liquidglass.timer.update.UpdateUiState
 import com.liquidglass.timer.viewmodel.WearableTestUiState
@@ -94,7 +104,9 @@ fun AppSettingsAndUpdateSheet(
     onRequestCameraPermission: () -> Unit,
     onToggleAutoUpdate: (Boolean) -> Unit,
     onCheckUpdateNow: () -> Unit,
+    onLoadReleaseHistory: (Boolean) -> Unit = {},
     onDownloadAndInstall: () -> Unit,
+    onDownloadRelease: (GitHubReleaseInfo) -> Unit = { onDownloadAndInstall() },
     onInstallDownloaded: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -103,6 +115,7 @@ fun AppSettingsAndUpdateSheet(
     val view = LocalView.current
     var permissions by remember(visible) { mutableStateOf(openPermissionsInitially) }
     var wearableSettings by remember(visible) { mutableStateOf(false) }
+    var releaseHistorySheet by remember(visible) { mutableStateOf(false) }
     var lastContinuousInterval by remember {
         mutableIntStateOf(
             if (wearableRepeatIntervalSeconds > 0) wearableRepeatIntervalSeconds
@@ -129,8 +142,9 @@ fun AppSettingsAndUpdateSheet(
     }
 
     val missing = permissionStatus.missingAlarmPermissions
-    BackHandler(enabled = visible && (permissions || wearableSubSheetVisible)) {
+    BackHandler(enabled = visible && (permissions || wearableSubSheetVisible || releaseHistorySheet)) {
         when {
+            releaseHistorySheet -> releaseHistorySheet = false
             wearableSubSheetVisible -> {
                 onStopWearableTest()
                 wearableSettings = false
@@ -204,12 +218,15 @@ fun AppSettingsAndUpdateSheet(
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     onCheckUpdateNow()
                 }
-                SummaryRow("릴리즈", Icons.AutoMirrored.Outlined.OpenInNew, showDivider = true) {
-                    val url = updateState.availableRelease?.htmlUrl
-                        ?: "https://github.com/${AppUpdateManager.REPO_OWNER}/${AppUpdateManager.REPO_NAME}/releases"
-                    runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    }
+                SummaryRow(
+                    "업데이트 내역",
+                    Icons.Outlined.NewReleases,
+                    "버전별 보기",
+                    showDivider = true
+                ) {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    releaseHistorySheet = true
+                    onLoadReleaseHistory(false)
                 }
             }
         }
@@ -229,24 +246,35 @@ fun AppSettingsAndUpdateSheet(
             UpdatePhase.UPDATE_AVAILABLE -> {
                 val rel = updateState.availableRelease
                 if (rel != null) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         val sizeMb = if (rel.apkSizeBytes > 0L) {
                             String.format(Locale.US, " · %.1f MB", rel.apkSizeBytes / (1024.0 * 1024.0))
                         } else {
                             ""
                         }
+                        val datePart = AppUpdateManager.formatReleaseDate(rel.publishedAt)
+                            .takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""
                         GlassomBadge(
-                            text = "새 버전 ${rel.tagName} 출시됨$sizeMb",
+                            text = "새 버전 ${rel.tagName} 출시됨$datePart$sizeMb",
                             tone = GlassomBadgeTone.Accent
                         )
                         if (rel.releaseNotes.isNotBlank()) {
-                            Text(
-                                text = rel.releaseNotes,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = palette.muted,
-                                maxLines = 4,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            val notesScroll = rememberScrollState()
+                            val notesRadius = GlassomTokens.RadiusDp.CONTROL.dp
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 220.dp)
+                                    .glassomPane(radiusDp = notesRadius)
+                                    .clip(RoundedCornerShape(notesRadius))
+                                    .verticalScroll(notesScroll)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                            ) {
+                                MarkdownReleaseNotes(
+                                    markdown = rel.releaseNotes,
+                                    compact = true
+                                )
+                            }
                         }
                         GlassomButton(
                             text = "${rel.tagName} 다운로드 및 설치",
@@ -435,7 +463,7 @@ fun AppSettingsAndUpdateSheet(
                     subtitle = if (continuousEnabled) {
                         "알람·타이머가 꺼질 때까지 ${wearableRepeatIntervalSeconds}초마다 재진동"
                     } else {
-                        "알람 시작 시 1회만 진동 (밴드 알림함 깔끔 유지)"
+                        "알람 시작 시 1회만 진동 (웨어러블 알림함 깔끔 유지)"
                     },
                     subtitleMaxLines = 2
                 ) {
@@ -480,7 +508,7 @@ fun AppSettingsAndUpdateSheet(
                             }
                         }
                         Text(
-                            text = "갤럭시 핏 3는 같은 ID로 덮어쓰며, 미밴드 9 프로는 재전송마다 알림함에 기록될 수 있어요.",
+                            text = "동일 알림 ID로 덮어쓰며 재전송하지만, 기기나 연동 앱에 따라 알림함에 기록이 쌓일 수 있어요.",
                             style = MaterialTheme.typography.labelMedium,
                             color = palette.muted
                         )
@@ -561,10 +589,246 @@ fun AppSettingsAndUpdateSheet(
                 }
 
                 Text(
-                    text = "폰 화면이 켜진 상태에서 밴드가 울리지 않으면 Galaxy Wearable · Mi Fitness에서 '휴대폰 사용 중에도 알림 표시'를 켜 주세요.",
+                    text = "폰 화면이 켜진 상태에서 웨어러블이 울리지 않으면 웨어러블 연동 앱에서 '휴대폰 사용 중에도 알림 표시' 옵션을 켜 주세요.",
                     style = MaterialTheme.typography.labelMedium,
                     color = palette.muted
                 )
+            }
+        }
+    }
+
+    ReleaseHistorySubSheet(
+        visible = visible && releaseHistorySheet,
+        updateState = updateState,
+        onRefresh = { onLoadReleaseHistory(true) },
+        onDownloadRelease = { rel ->
+            releaseHistorySheet = false
+            onDownloadRelease(rel)
+        },
+        onOpenGitHub = {
+            runCatching {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(AppUpdateManager.RELEASES_PAGE_URL))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        },
+        onDismiss = { releaseHistorySheet = false }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ReleaseHistorySubSheet(
+    visible: Boolean,
+    updateState: UpdateUiState,
+    onRefresh: () -> Unit,
+    onDownloadRelease: (GitHubReleaseInfo) -> Unit,
+    onOpenGitHub: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalGlassomPalette.current
+    val view = LocalView.current
+    val currentParsed = remember(updateState.currentVersion) {
+        SemVerComparator.parse(updateState.currentVersion)
+    }
+    var expandedTags by remember(visible, updateState.releaseHistory.size) {
+        val initial = buildSet {
+            updateState.releaseHistory.firstOrNull()?.let { add(it.tagName) }
+            updateState.releaseHistory.firstOrNull {
+                SemVerComparator.parse(it.tagName) == currentParsed
+            }?.let { add(it.tagName) }
+        }
+        mutableStateOf(initial)
+    }
+
+    GlassomSheet(
+        visible = visible,
+        title = "업데이트 내역",
+        maxHeightFraction = 0.88f,
+        scrimAlphaScale = 0.42f,
+        onDismiss = onDismiss,
+        closeIcon = {
+            Icon(
+                imageVector = Icons.Outlined.Close,
+                contentDescription = "닫기",
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    ) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            GlassomBadge(
+                text = "현재 v${updateState.currentVersion}",
+                tone = GlassomBadgeTone.Success
+            )
+            GlassomButton(
+                text = if (updateState.isLoadingHistory) "불러오는 중..." else "새로고침",
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onRefresh()
+                },
+                enabled = !updateState.isLoadingHistory,
+                variant = GlassomButtonVariant.Default,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            )
+            GlassomButton(
+                text = "GitHub",
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onOpenGitHub()
+                },
+                variant = GlassomButtonVariant.Default,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            )
+        }
+
+        if (updateState.isLoadingHistory && updateState.releaseHistory.isEmpty()) {
+            Text(
+                text = "버전별 업데이트 내역을 불러오고 있습니다...",
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.muted
+            )
+            GlassomMeter(progress = 0.5f)
+        } else if (updateState.historyError != null && updateState.releaseHistory.isEmpty()) {
+            GlassomBadge(
+                text = updateState.historyError,
+                tone = GlassomBadgeTone.Danger
+            )
+            GlassomButton(
+                text = "다시 불러오기",
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onRefresh()
+                },
+                variant = GlassomButtonVariant.Primary,
+                fullWidth = true
+            )
+        } else if (updateState.releaseHistory.isEmpty()) {
+            Text(
+                text = "표시할 릴리즈 내역이 아직 없습니다.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.muted
+            )
+        } else {
+            if (updateState.historyError != null) {
+                GlassomBadge(text = updateState.historyError, tone = GlassomBadgeTone.Warning)
+            }
+            updateState.releaseHistory.forEach { release ->
+                val isCurrent = SemVerComparator.parse(release.tagName) == currentParsed
+                val isNewer = SemVerComparator.isNewerVersion(release.tagName, updateState.currentVersion)
+                val expanded = release.tagName in expandedTags
+                val dateLabel = AppUpdateManager.formatReleaseDate(release.publishedAt)
+
+                GlassomCard(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(GlassomTokens.RadiusDp.CONTROL.dp))
+                                .clickable(role = Role.Button) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    expandedTags = if (expanded) {
+                                        expandedTags - release.tagName
+                                    } else {
+                                        expandedTags + release.tagName
+                                    }
+                                }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = release.tagName,
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = palette.ink
+                                    )
+                                    if (isCurrent) {
+                                        GlassomBadge(text = "현재", tone = GlassomBadgeTone.Success)
+                                    } else if (isNewer) {
+                                        GlassomBadge(text = "새 버전", tone = GlassomBadgeTone.Accent)
+                                    }
+                                }
+                                val meta = buildList {
+                                    if (dateLabel.isNotBlank()) add(dateLabel)
+                                    if (release.apkSizeBytes > 0L) {
+                                        add(String.format(Locale.US, "%.1f MB", release.apkSizeBytes / (1024.0 * 1024.0)))
+                                    }
+                                }.joinToString(" · ")
+                                if (meta.isNotBlank()) {
+                                    Text(
+                                        text = meta,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = palette.muted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            ExpandArrow(expanded = expanded)
+                        }
+
+                        InlineOptions(expanded = expanded, top = 4.dp, bottom = 2.dp) {
+                            if (release.releaseNotes.isNotBlank()) {
+                                MarkdownReleaseNotes(
+                                    markdown = release.releaseNotes,
+                                    compact = true
+                                )
+                            } else {
+                                Text(
+                                    text = "상세 변경 내역이 등록되지 않았습니다.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.muted
+                                )
+                            }
+
+                            if (isNewer && !release.apkDownloadUrl.isNullOrBlank()) {
+                                GlassomButton(
+                                    text = "${release.tagName} 다운로드 및 설치",
+                                    onClick = {
+                                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                        onDownloadRelease(release)
+                                    },
+                                    variant = GlassomButtonVariant.Primary,
+                                    fullWidth = true,
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.CloudDownload,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

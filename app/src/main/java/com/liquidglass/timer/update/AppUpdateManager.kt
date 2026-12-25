@@ -6,12 +6,16 @@ import androidx.core.content.FileProvider
 import com.liquidglass.timer.alarm.AlarmPermissionHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.time.Instant
+import java.time.ZoneId
+import java.util.Locale
 
 data class GitHubReleaseInfo(
     val tagName: String,
@@ -21,8 +25,14 @@ data class GitHubReleaseInfo(
     val apkDownloadUrl: String?,
     val apkFileName: String?,
     val apkSizeBytes: Long,
-    val sha256SumsUrl: String?
+    val sha256SumsUrl: String?,
+    val publishedAt: String = ""
 )
+
+sealed interface ReleaseHistoryResult {
+    data class Success(val releases: List<GitHubReleaseInfo>) : ReleaseHistoryResult
+    data class Error(val message: String) : ReleaseHistoryResult
+}
 
 sealed interface UpdateCheckResult {
     data class UpdateAvailable(val release: GitHubReleaseInfo) : UpdateCheckResult
@@ -83,7 +93,75 @@ object AppUpdateManager {
     const val REPO_NAME = "eomddokddak"
     const val RELEASES_PAGE_URL = "https://github.com/$REPO_OWNER/$REPO_NAME/releases"
     private const val LATEST_RELEASE_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
+    private const val RELEASES_LIST_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases"
     private const val USER_AGENT = "Eomddokddak-Android-Updater"
+
+    fun formatReleaseDate(
+        isoTimestamp: String,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): String {
+        val trimmed = isoTimestamp.trim()
+        if (trimmed.isEmpty()) return ""
+        return runCatching {
+            val zdt = Instant.parse(trimmed).atZone(zoneId)
+            String.format(Locale.US, "%04d.%02d.%02d", zdt.year, zdt.monthValue, zdt.dayOfMonth)
+        }.getOrElse {
+            trimmed.take(10).replace('-', '.')
+        }
+    }
+
+    internal fun parseReleaseJson(json: JSONObject): GitHubReleaseInfo? {
+        if (json.optBoolean("draft", false)) return null
+        val tagName = json.optString("tag_name", "").trim()
+        if (tagName.isBlank()) return null
+
+        val title = json.optString("name", tagName).ifBlank { tagName }
+        val notes = json.optString("body", "").trim()
+        val htmlUrl = json.optString("html_url", RELEASES_PAGE_URL)
+        val publishedAt = json.optString("published_at", "").ifBlank {
+            json.optString("created_at", "")
+        }
+
+        var apkUrl: String? = null
+        var apkName: String? = null
+        var apkSize = 0L
+        var shaSumsUrl: String? = null
+
+        val assets = json.optJSONArray("assets")
+        if (assets != null) {
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val name = asset.optString("name", "")
+                val downloadUrl = asset.optString("browser_download_url", "")
+                val size = asset.optLong("size", 0L)
+                if (name.endsWith(".apk", ignoreCase = true) && downloadUrl.isNotBlank()) {
+                    // Prefer non-debug release APK if multiple APKs are attached
+                    val isBetter = apkUrl == null ||
+                        (!name.contains("debug", ignoreCase = true) &&
+                            apkName?.contains("debug", ignoreCase = true) == true)
+                    if (isBetter) {
+                        apkUrl = downloadUrl
+                        apkName = name
+                        apkSize = size
+                    }
+                } else if (name.equals("SHA256SUMS", ignoreCase = true) && downloadUrl.isNotBlank()) {
+                    shaSumsUrl = downloadUrl
+                }
+            }
+        }
+
+        return GitHubReleaseInfo(
+            tagName = tagName,
+            title = title,
+            releaseNotes = notes,
+            htmlUrl = htmlUrl,
+            apkDownloadUrl = apkUrl,
+            apkFileName = apkName,
+            apkSizeBytes = apkSize,
+            sha256SumsUrl = shaSumsUrl,
+            publishedAt = publishedAt
+        )
+    }
 
     suspend fun checkLatestRelease(currentVersionName: String): UpdateCheckResult =
         withContext(Dispatchers.IO) {
@@ -109,62 +187,53 @@ object AppUpdateManager {
                 }
 
                 val body = connection.inputStream.bufferedReader().use { it.readText() }
-                val json = JSONObject(body)
-                val tagName = json.optString("tag_name", "").trim()
-                if (tagName.isBlank()) {
-                    return@withContext UpdateCheckResult.UpToDate(currentVersionName, null)
-                }
+                val release = parseReleaseJson(JSONObject(body))
+                    ?: return@withContext UpdateCheckResult.UpToDate(currentVersionName, null)
 
-                val title = json.optString("name", tagName).ifBlank { tagName }
-                val notes = json.optString("body", "").trim()
-                val htmlUrl = json.optString("html_url", RELEASES_PAGE_URL)
-
-                var apkUrl: String? = null
-                var apkName: String? = null
-                var apkSize = 0L
-                var shaSumsUrl: String? = null
-
-                val assets = json.optJSONArray("assets")
-                if (assets != null) {
-                    for (i in 0 until assets.length()) {
-                        val asset = assets.optJSONObject(i) ?: continue
-                        val name = asset.optString("name", "")
-                        val downloadUrl = asset.optString("browser_download_url", "")
-                        val size = asset.optLong("size", 0L)
-                        if (name.endsWith(".apk", ignoreCase = true) && downloadUrl.isNotBlank()) {
-                            // Prefer non-debug release APK if multiple APKs are attached
-                            val isBetter = apkUrl == null ||
-                                (!name.contains("debug", ignoreCase = true) &&
-                                    apkName?.contains("debug", ignoreCase = true) == true)
-                            if (isBetter) {
-                                apkUrl = downloadUrl
-                                apkName = name
-                                apkSize = size
-                            }
-                        } else if (name.equals("SHA256SUMS", ignoreCase = true) && downloadUrl.isNotBlank()) {
-                            shaSumsUrl = downloadUrl
-                        }
-                    }
-                }
-
-                val release = GitHubReleaseInfo(
-                    tagName = tagName,
-                    title = title,
-                    releaseNotes = notes,
-                    htmlUrl = htmlUrl,
-                    apkDownloadUrl = apkUrl,
-                    apkFileName = apkName,
-                    apkSizeBytes = apkSize,
-                    sha256SumsUrl = shaSumsUrl
-                )
-
-                if (SemVerComparator.isNewerVersion(tagName, currentVersionName)) {
+                if (SemVerComparator.isNewerVersion(release.tagName, currentVersionName)) {
                     UpdateCheckResult.UpdateAvailable(release)
                 } else {
-                    UpdateCheckResult.UpToDate(currentVersionName, tagName)
+                    UpdateCheckResult.UpToDate(currentVersionName, release.tagName)
                 }
             } catch (e: Exception) {
                 UpdateCheckResult.Error("업데이트 확인 실패: ${e.localizedMessage ?: "네트워크 오류"}")
+            } finally {
+                connection?.disconnect()
+            }
+        }
+
+    suspend fun fetchReleaseHistory(perPage: Int = 20): ReleaseHistoryResult =
+        withContext(Dispatchers.IO) {
+            var connection: HttpURLConnection? = null
+            try {
+                val safeLimit = perPage.coerceIn(1, 30)
+                connection = (URL("$RELEASES_LIST_API?per_page=$safeLimit").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 10_000
+                    readTimeout = 12_000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", USER_AGENT)
+                }
+
+                val code = connection.responseCode
+                if (code == HttpURLConnection.HTTP_NOT_FOUND) {
+                    return@withContext ReleaseHistoryResult.Success(emptyList())
+                }
+                if (code !in 200..299) {
+                    return@withContext ReleaseHistoryResult.Error("릴리즈 목록을 불러오지 못했습니다 (HTTP $code)")
+                }
+
+                val body = connection.inputStream.bufferedReader().use { it.readText() }
+                val array = JSONArray(body)
+                val releases = buildList {
+                    for (i in 0 until array.length()) {
+                        val obj = array.optJSONObject(i) ?: continue
+                        parseReleaseJson(obj)?.let { add(it) }
+                    }
+                }
+                ReleaseHistoryResult.Success(releases)
+            } catch (e: Exception) {
+                ReleaseHistoryResult.Error("릴리즈 목록 불러오기 실패: ${e.localizedMessage ?: "네트워크 오류"}")
             } finally {
                 connection?.disconnect()
             }

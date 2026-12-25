@@ -23,6 +23,9 @@ object AlarmRepository {
     private val _logs = MutableStateFlow<List<AlarmLogEntry>>(emptyList())
     val logs: StateFlow<List<AlarmLogEntry>> = _logs.asStateFlow()
 
+    private val _lastReadLogId = MutableStateFlow(0L)
+    val lastReadLogId: StateFlow<Long> = _lastReadLogId.asStateFlow()
+
     @Volatile
     private var store: AlarmStore? = null
 
@@ -48,6 +51,7 @@ object AlarmRepository {
                     val createdLogs = AlarmLogStore(context)
                     logStore = createdLogs
                     _logs.value = createdLogs.loadAll()
+                    _lastReadLogId.value = createdLogs.loadLastReadLogId()
                 }
             }
         }
@@ -93,6 +97,14 @@ object AlarmRepository {
             current.forEach { logStore?.deletePhotoIfPresent(it.photoPath) }
             logStore?.saveAll(emptyList())
             emptyList()
+        }
+    }
+
+    fun markAllLogsRead() {
+        val maxId = _logs.value.maxOfOrNull { it.id } ?: return
+        if (maxId > _lastReadLogId.value) {
+            _lastReadLogId.value = maxId
+            logStore?.saveLastReadLogId(maxId)
         }
     }
 

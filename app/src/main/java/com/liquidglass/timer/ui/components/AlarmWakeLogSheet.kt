@@ -77,7 +77,8 @@ fun AlarmWakeLogSheet(
     onRequestCameraPermission: () -> Unit,
     onDeleteLog: (Long) -> Unit,
     onClearAllLogs: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    unreadLogIds: Set<Long> = emptySet()
 ) {
     val palette = LocalGlassomPalette.current
     val view = LocalView.current
@@ -257,6 +258,7 @@ fun AlarmWakeLogSheet(
                 }
                 WakeLogEntryRow(
                     entry = entry,
+                    isUnread = entry.id in unreadLogIds,
                     onTapPhoto = {
                         if (!entry.photoPath.isNullOrBlank()) {
                             expandedPhotoLog = if (expandedPhotoLog?.id == entry.id) null else entry
@@ -277,6 +279,7 @@ fun AlarmWakeLogSheet(
 @Composable
 private fun WakeLogEntryRow(
     entry: AlarmLogEntry,
+    isUnread: Boolean,
     onTapPhoto: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -353,6 +356,9 @@ private fun WakeLogEntryRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                if (isUnread) {
+                    GlassomBadge(text = "새 기록", tone = GlassomBadgeTone.Accent)
+                }
                 GlassomBadge(
                     text = "스누즈 ${entry.snoozeCount}회",
                     tone = if (entry.snoozeCount == 0) GlassomBadgeTone.Success else GlassomBadgeTone.Warning

@@ -7,6 +7,7 @@ import dev.glassomui.GlassomScene
 import dev.glassomui.GlassomTokens
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -42,13 +43,14 @@ class GlassReadabilityMathTest {
 
         val darkSpec = LiquidThemePalette.CRYSTAL_DARK.toGlassomThemeSpec()
         assertTrue(darkSpec.darkTheme)
-        assertEquals(GlassomScene.Preset.AZURE, darkSpec.preset)
+        assertEquals(GlassomScene.Preset.GRAPHITE, darkSpec.preset)
         assertFalse(darkSpec.reduceTransparency)
 
         val minDark = LiquidThemePalette.MINIMAL_DARK.toGlassomThemeSpec()
         assertTrue(minDark.darkTheme)
         assertFalse(minDark.reduceTransparency)
         assertEquals(GlassomScene.Preset.GRAPHITE, minDark.preset)
+        assertNotEquals(darkSpec.brand, minDark.brand)
 
         val minLight = LiquidThemePalette.MINIMAL_LIGHT.toGlassomThemeSpec()
         assertFalse(minLight.darkTheme)
