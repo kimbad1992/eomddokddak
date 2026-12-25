@@ -23,6 +23,8 @@
   - **타일 기억력**: 3×3 / 4×4 격자 타일 순서 암기
 - **데드라인 모드 (`+10/+15/+20/+30분`)**: 데드라인 전에는 미션 없이 자유롭게 스누즈 가능, 데드라인 시각 도달 시 스누즈가 잠기고 설정한 미션을 완료해야 해제
 - **미션 편의·안전장치**: 미션 조작 중 20초 정숙(볼륨 자동 감쇠 + 진동 일시정지), 5초 길게 눌러 긴급 해제, 알람 카드 `▶` 원탭 라이브 체험 버튼
+- **알람 그룹 관리 & 다중 삭제 되돌리기**: 알람을 그룹별로 묶어 일괄 ON/OFF 전환할 수 있으며, 삭제 시 다중 스택 되돌리기(`GlassomToast`)와 복원 하이라이트 애니메이션을 지원합니다.
+- **섹션형 알람 편집기 & 중복 시각 감지**: 빠른 이동 바·헤더별 카드 구분·고정 하단 액션 바(`테스트`/`알람 저장`)를 제공하며, 동일 시각 중복 알람을 자동 감지해 안내합니다.
 - **알람 기상 로그 & 전면 카메라 인증**: 알람 해제 시 스누즈 횟수 · 원래 예정 시각 대비 총 지연 분 · 정확한 기상 시각(시:분:초) · 수행한 미션과 함께 전면 카메라(`Camera2`)로 알람을 끈 사람을 촬영해 기상 로그 시트(`GlassomSheet`)에 자동 기록
 
 ### 권한 점검 · GitHub 자동 업데이트
@@ -37,14 +39,14 @@
   - `kimbad1992/eomddokddak` 최신 릴리즈(`releases/latest`)를 앱 시작 시 자동 확인(3시간 주기, 설정에서 수동 전환 가능)
   - 새 SemVer 태그 감지 시 릴리즈 노트 표시 → 스트리밍 APK 다운로드(선택적 `SHA256SUMS` 무결성 검증) → 인앱 `FileProvider` 설치 화면 자동 실행
 
-### GlassomUI 3.5.0 · 공식 Android 키트 및 샤오미 18 프로 맥스 특화 기능
-- **GlassomUI 3.5.0 공식 Android 키트 (`dev.glassomui.GlassomTokens` + `GlassOptics` + `GlassomScene` + `GlassomComposeKit`)**:
-  - `export.py android`로 내보낸 공식 4개 파일을 무수정 통합하고 `check-native.mjs --platform android` 정적 정합성 린터(위반 0건 · 경고 0건)를 통과
+### GlassomUI 3.5.1 · 공식 Android 키트 및 샤오미 18 프로 맥스 특화 기능
+- **GlassomUI 3.5.1 공식 Android 키트 (`dev.glassomui.GlassomTokens` + `GlassOptics` + `GlassomScene` + `GlassomComposeKit`)**:
   - 4-셰이더 AGSL 파이프라인(`sharp` / `mist 2.35dp` / `frosted 9.5dp` / `illumination 5.2dp`) + `LocalGlassomLayerDepth` 자동 2단 프로스티드 레이어링(기본 1중 카드/도크 `22%` 초투명, 최상단 `GlassomSheet` `+22%` 프로스티드, 카드 내 중첩 버튼 `+14%` 프로스티드)
-  - 공식 Prism 컨트롤 전면 적용: `GlassomSwitch`(Prism Eclipse 크리스털 토글 + 탄성 신축), `GlassomSlider`(0-할당 `6.2dp` 해석적 벡터 레일 + 크리스털 렌즈), `GlassomPillNav`(Prism `Role.SELECTION` 활성 탭 렌즈), `GlassomButton(Primary)`·`GlassomChoicePill`(틴트 리퀴드 글래스)
+  - 4방향 통합 AGSL 스크롤 경계 프로그레시브 블러·페이드(상/하/좌/우) 및 중앙 배치 컴팩트 모달 시트(`GlassomSheet`) + 독립 스크림 페이드 전환
+  - 부드러운 테마 크로스페이드 전환 및 공식 Prism 컨트롤 전면 적용(`GlassomSwitch`, `GlassomSlider`, `GlassomPillNav`, `GlassomButton`, `GlassomChoicePill`, `GlassomToast`)
 - **9종 테마**: 초투명 라이트 글래스(**`크리스탈`**, 기본값 · `22%` 불투명도) + 다크 글래스(**`다크 글래스`**) + 테마별 전용 광학 배경 컬러 리퀴드 글래스 5종(`오로라`, `선셋`, `에메랄드`, `사쿠라`, `사파이어`) + 미니멀리즘 단색 2종(`모노 블랙`, `모노 화이트`)
 - **하이퍼 아일랜드(Hyper Island)**: 타이머 진행/완료 및 알람 울림/스누즈 실시간 캡슐·카드 (`Android 16+ Live Updates` + `miui.focus.param`)
-- **후면 디스플레이(`976×596`)**: 표준 Android `DisplayManager` + `ActivityOptions.setLaunchDisplayId` 기반 전용 가로 UI (`RearTimerActivity`, GlassomUI 3.5.0 `GlassomBackdrop` 적용 및 미션 필수 알람 시 후면 우회 해제 차단)
+- **후면 디스플레이(`976×596`)**: 표준 Android `DisplayManager` + `ActivityOptions.setLaunchDisplayId` 기반 전용 가로 UI (`RearTimerActivity`, GlassomUI 3.5.1 `GlassomBackdrop` 적용 및 미션 필수 알람 시 후면 우회 해제 차단)
 
 ## 빌드 및 실행
 
