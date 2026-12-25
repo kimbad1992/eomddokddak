@@ -140,6 +140,7 @@ class MainActivity : ComponentActivity() {
                     onCreateAlarmDraft = alarmViewModel::createNewDraft,
                     onSaveAlarm = alarmViewModel::saveAlarm,
                     onToggleAlarm = alarmViewModel::toggleAlarm,
+                    onToggleAlarmGroup = alarmViewModel::setGroupEnabled,
                     onDeleteAlarm = alarmViewModel::deleteAlarm,
                     onCancelAlarmSnooze = alarmViewModel::cancelSnooze,
                     onTestRingAlarm = alarmViewModel::testRingAlarm,

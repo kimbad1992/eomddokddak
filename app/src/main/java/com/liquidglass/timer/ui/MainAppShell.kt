@@ -121,6 +121,7 @@ fun MainAppShell(
     onCreateAlarmDraft: () -> AlarmItem,
     onSaveAlarm: (AlarmItem) -> Unit,
     onToggleAlarm: (Long, Boolean) -> Unit,
+    onToggleAlarmGroup: (Long, Boolean) -> Unit,
     onDeleteAlarm: (Long) -> Unit,
     onCancelAlarmSnooze: (Long) -> Unit,
     onTestRingAlarm: (AlarmItem) -> Unit,
@@ -388,6 +389,7 @@ fun MainAppShell(
                             onOpenAlarmEditor = { alarm, isNew -> editingAlarm = alarm to isNew },
                             onCreateDraft = onCreateAlarmDraft,
                             onToggleAlarm = onToggleAlarm,
+                            onToggleGroup = onToggleAlarmGroup,
                             onDeleteAlarm = onDeleteAlarm,
                             onCancelSnooze = onCancelAlarmSnooze,
                             onTestRingAlarm = onTestRingAlarm
@@ -505,6 +507,11 @@ fun MainAppShell(
             initialAlarm = editingAlarm?.first,
             isNew = editingAlarm?.second ?: true,
             isPreviewing = isAlarmPreviewing,
+            existingGroups = remember(alarms) {
+                alarms.filter { it.isGrouped }
+                    .distinctBy { it.groupId }
+                    .map { com.liquidglass.timer.alarm.AlarmGroup(it.groupId, it.groupName) }
+            },
             externalCustomTimings = pendingAlarmCustomTimings,
             externalNfcSelection = pendingAlarmNfcSelection,
             onConsumeExternalUpdates = {

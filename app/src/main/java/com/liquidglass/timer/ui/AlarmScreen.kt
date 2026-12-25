@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.liquidglass.timer.alarm.AlarmGroup
 import com.liquidglass.timer.alarm.AlarmItem
 import com.liquidglass.timer.alarm.AlarmPermissionStatus
 import com.liquidglass.timer.alarm.AlarmScheduleCalculator
@@ -72,6 +73,7 @@ fun AlarmScreen(
     onOpenAlarmEditor: (AlarmItem, Boolean) -> Unit,
     onCreateDraft: () -> AlarmItem,
     onToggleAlarm: (Long, Boolean) -> Unit,
+    onToggleGroup: (Long, Boolean) -> Unit,
     onDeleteAlarm: (Long) -> Unit,
     onCancelSnooze: (Long) -> Unit,
     onTestRingAlarm: (AlarmItem) -> Unit,
@@ -206,6 +208,29 @@ fun AlarmScreen(
                 }
             }
         } else {
+            // Grouped alarms render under a group header with a bulk switch;
+            // ungrouped alarms (or a fully ungrouped list) render flat.
+            val sections: List<Pair<AlarmGroup?, List<AlarmItem>>> = remember(alarms) {
+                if (alarms.none { it.isGrouped }) {
+                    listOf(null to alarms)
+                } else {
+                    val grouped = LinkedHashMap<Long, MutableList<AlarmItem>>()
+                    val ungrouped = mutableListOf<AlarmItem>()
+                    for (alarm in alarms) {
+                        if (alarm.isGrouped) {
+                            grouped.getOrPut(alarm.groupId) { mutableListOf() }.add(alarm)
+                        } else {
+                            ungrouped.add(alarm)
+                        }
+                    }
+                    val result = mutableListOf<Pair<AlarmGroup?, List<AlarmItem>>>()
+                    for ((groupId, members) in grouped) {
+                        result.add(AlarmGroup(groupId, members.first().groupName) to members)
+                    }
+                    if (ungrouped.isNotEmpty()) result.add(null to ungrouped)
+                    result
+                }
+            }
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
@@ -213,30 +238,41 @@ fun AlarmScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(bottom = 8.dp)
             ) {
-                items(alarms, key = { it.id }) { alarm ->
-                    AlarmListCard(
-                        alarm = alarm,
-                        onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            onOpenAlarmEditor(alarm, false)
-                        },
-                        onToggle = { enabled ->
-                            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                            onToggleAlarm(alarm.id, enabled)
-                        },
-                        onDelete = {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            onDeleteAlarm(alarm.id)
-                        },
-                        onCancelSnooze = {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            onCancelSnooze(alarm.id)
-                        },
-                        onTestRing = {
-                            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                            onTestRingAlarm(alarm)
+                sections.forEachIndexed { sectionIndex, (group, members) ->
+                    if (group != null) {
+                        item(key = "group-${group.id}") {
+                            AlarmGroupHeader(
+                                group = group,
+                                members = members,
+                                onToggleGroup = onToggleGroup
+                            )
                         }
-                    )
+                    }
+                    items(members, key = { it.id }) { alarm ->
+                        AlarmListCard(
+                            alarm = alarm,
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onOpenAlarmEditor(alarm, false)
+                            },
+                            onToggle = { enabled ->
+                                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                onToggleAlarm(alarm.id, enabled)
+                            },
+                            onDelete = {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onDeleteAlarm(alarm.id)
+                            },
+                            onCancelSnooze = {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onCancelSnooze(alarm.id)
+                            },
+                            onTestRing = {
+                                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                onTestRingAlarm(alarm)
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -334,6 +370,53 @@ private fun NextAlarmSummaryCard(
                         contentDescription = "알람 기상 로그",
                         modifier = Modifier.size(18.dp)
                     )
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun AlarmGroupHeader(
+    group: AlarmGroup,
+    members: List<AlarmItem>,
+    onToggleGroup: (Long, Boolean) -> Unit
+) {
+    val palette = LocalGlassomPalette.current
+    val view = LocalView.current
+    val enabledCount = members.count { it.enabled }
+    val allEnabled = members.isNotEmpty() && enabledCount == members.size
+
+    GlassomCard(
+        compact = true,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = group.name,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = palette.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${enabledCount}/${members.size}개 켜짐 · 그룹 ${if (allEnabled) "끄기" else "켜기"}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            GlassomSwitch(
+                checked = allEnabled,
+                onCheckedChange = { enabled ->
+                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                    onToggleGroup(group.id, enabled)
                 }
             )
         }

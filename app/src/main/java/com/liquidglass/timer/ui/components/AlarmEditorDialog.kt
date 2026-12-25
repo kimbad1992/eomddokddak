@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.liquidglass.timer.alarm.AlarmAudioUtils
+import com.liquidglass.timer.alarm.AlarmGroup
 import com.liquidglass.timer.alarm.AlarmItem
 import com.liquidglass.timer.alarm.AlarmMediaHelper
 import com.liquidglass.timer.alarm.AlarmMissionType
@@ -93,6 +94,7 @@ fun AlarmEditorSheet(
     initialAlarm: AlarmItem?,
     isNew: Boolean,
     isPreviewing: Boolean,
+    existingGroups: List<AlarmGroup> = emptyList(),
     externalCustomTimings: List<Long>? = null,
     externalNfcSelection: Pair<String?, String>? = null,
     onConsumeExternalUpdates: () -> Unit = {},
@@ -114,6 +116,8 @@ fun AlarmEditorSheet(
     var hour by remember(base.id, visible) { mutableIntStateOf(base.hour) }
     var minute by remember(base.id, visible) { mutableIntStateOf(base.minute) }
     var label by remember(base.id, visible) { mutableStateOf(base.label) }
+    var groupId by remember(base.id, visible) { mutableLongStateOf(base.groupId) }
+    var groupName by remember(base.id, visible) { mutableStateOf(base.groupName) }
     var repeatDays by remember(base.id, visible) { mutableStateOf(base.repeatDays) }
     var soundEnabled by remember(base.id, visible) { mutableStateOf(base.soundEnabled) }
     var soundUri by remember(base.id, visible) { mutableStateOf(base.soundUri) }
@@ -344,6 +348,51 @@ fun AlarmEditorSheet(
                         placeholder = "알람 이름 (예: 기상, 출근 준비)",
                         onGlassSurface = false
                     )
+
+                    // 3b. Alarm Group (none / existing group / new group by name)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "알람 그룹",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.ink
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            GlassomChoicePill(
+                                text = "없음",
+                                selected = groupId == 0L && groupName.isBlank(),
+                                onClick = {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    groupId = 0L
+                                    groupName = ""
+                                }
+                            )
+                            existingGroups.forEach { group ->
+                                GlassomChoicePill(
+                                    text = group.name,
+                                    selected = groupId == group.id,
+                                    onClick = {
+                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        groupId = group.id
+                                        groupName = group.name
+                                    }
+                                )
+                            }
+                        }
+                        GlassomInputPill(
+                            value = if (groupId == 0L) groupName else "",
+                            onValueChange = {
+                                if (it.length <= 20) {
+                                    groupId = 0L
+                                    groupName = it
+                                }
+                            },
+                            placeholder = "새 그룹 이름 (예: 평일 기상)",
+                            onGlassSurface = false
+                        )
+                    }
 
                     SheetDivider()
 
@@ -944,6 +993,8 @@ fun AlarmEditorSheet(
                             hour = hour,
                             minute = minute,
                             label = label.trim(),
+                            groupId = groupId,
+                            groupName = groupName.trim(),
                             enabled = true,
                             repeatDays = repeatDays,
                             soundEnabled = soundEnabled,
