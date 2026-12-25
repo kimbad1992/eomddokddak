@@ -364,5 +364,20 @@ object AlarmScheduleCalculator {
         return String.format(Locale.US, "%s %d:%02d", period, h12, zdt.minute)
     }
 
+    fun formatDateFromEpoch(
+        epochMillis: Long,
+        nowMillis: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): String {
+        val target = Instant.ofEpochMilli(epochMillis).atZone(zoneId)
+        val now = Instant.ofEpochMilli(nowMillis).atZone(zoneId)
+        val dayKr = dayShortLabel(target.dayOfWeek.value)
+        return if (target.year != now.year) {
+            String.format(Locale.US, "%d년 %d월 %d일 (%s)", target.year, target.monthValue, target.dayOfMonth, dayKr)
+        } else {
+            String.format(Locale.US, "%d월 %d일 (%s)", target.monthValue, target.dayOfMonth, dayKr)
+        }
+    }
+
     fun allIsoDays(): List<Int> = DayOfWeek.entries.map { it.value }
 }
