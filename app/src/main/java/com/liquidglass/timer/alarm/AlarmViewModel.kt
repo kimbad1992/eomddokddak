@@ -65,7 +65,7 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveAlarm(draft: AlarmItem) {
         stopPreview()
-        val normalized = draft.copy(
+        val normalized = resolveGroup(draft).copy(
             enabled = true,
             snoozeUntilEpochMillis = null
         )
@@ -77,6 +77,60 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         if (triggerAt != null) {
             val remaining = AlarmScheduleCalculator.formatRemainingUntil(triggerAt)
             showBanner("${normalized.formattedPeriodKr} ${normalized.formattedTime12} · $remaining")
+        }
+    }
+
+    /**
+     * Resolves the group on [draft]: a blank name ungroups it; a name matching an
+     * existing group reuses that group's id; a kept id with a changed name renames
+     * the whole group; otherwise a fresh group id is allocated.
+     */
+    private fun resolveGroup(draft: AlarmItem): AlarmItem {
+        val name = draft.groupName.trim()
+        if (name.isBlank()) {
+            return draft.copy(groupId = 0L, groupName = "")
+        }
+        val current = AlarmRepository.alarms.value
+        val sameNameGroup = current.firstOrNull {
+            it.groupId != 0L && it.groupName == name && it.id != draft.id
+        }
+        if (sameNameGroup != null) {
+            return draft.copy(groupId = sameNameGroup.groupId, groupName = name)
+        }
+        if (draft.groupId != 0L) {
+            // Editing an alarm in an existing group and renaming it.
+            if (current.any { it.id != draft.id && it.groupId == draft.groupId }) {
+                AlarmRepository.renameGroup(draft.groupId, name)
+            }
+            return draft.copy(groupName = name)
+        }
+        return draft.copy(groupId = AlarmRepository.nextGroupId(appContext), groupName = name)
+    }
+
+    /** Enables or disables every alarm in [groupId], rescheduling/cancelling each one. */
+    fun setGroupEnabled(groupId: Long, enabled: Boolean) {
+        if (groupId == 0L) return
+        val updated = AlarmRepository.setGroupEnabled(groupId, enabled)
+        if (updated.isEmpty()) return
+        if (enabled) {
+            var nextTrigger: Long? = null
+            for (alarm in updated) {
+                val triggerAt = AlarmScheduler.schedulePrimary(appContext, alarm)
+                if (triggerAt != null && (nextTrigger == null || triggerAt < nextTrigger)) {
+                    nextTrigger = triggerAt
+                }
+            }
+            if (nextTrigger != null) {
+                showBanner("그룹 알람 ${updated.size}개가 켜졌습니다 · ${AlarmScheduleCalculator.formatRemainingUntil(nextTrigger)}")
+            } else {
+                showBanner("그룹 알람 ${updated.size}개가 켜졌습니다")
+            }
+        } else {
+            for (alarm in updated) {
+                AlarmScheduler.cancelAllForAlarm(appContext, alarm.id)
+                cancelSnoozeNotification(alarm.id)
+            }
+            showBanner("그룹 알람 ${updated.size}개가 꺼졌습니다")
         }
     }
 
