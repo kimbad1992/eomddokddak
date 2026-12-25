@@ -52,6 +52,7 @@ import com.liquidglass.timer.alarm.AlarmGroup
 import com.liquidglass.timer.alarm.AlarmItem
 import com.liquidglass.timer.alarm.AlarmPermissionStatus
 import com.liquidglass.timer.alarm.AlarmScheduleCalculator
+import com.liquidglass.timer.ui.components.ScrollEdgeFade
 import dev.glassomui.GlassomBadge
 import dev.glassomui.GlassomBadgeTone
 import dev.glassomui.GlassomButton
@@ -231,10 +232,15 @@ fun AlarmScreen(
                     result
                 }
             }
-            LazyColumn(
+            // Mist fades dissolve cards into the backdrop at both scroll edges
+            // instead of a hard cut under the fixed header / add CTA.
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+            ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(bottom = 8.dp)
             ) {
@@ -274,6 +280,9 @@ fun AlarmScreen(
                         )
                     }
                 }
+            }
+            ScrollEdgeFade(modifier = Modifier.align(Alignment.TopCenter), atTop = true)
+            ScrollEdgeFade(modifier = Modifier.align(Alignment.BottomCenter), atTop = false)
             }
         }
 

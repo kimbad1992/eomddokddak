@@ -10,16 +10,23 @@ import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -68,6 +75,7 @@ import com.liquidglass.timer.alarm.MissionDifficulty
 import com.liquidglass.timer.model.VibrationPattern
 import dev.glassomui.GlassomButton
 import dev.glassomui.GlassomButtonVariant
+import dev.glassomui.GlassomCard
 import dev.glassomui.GlassomChoicePill
 import dev.glassomui.GlassomInputPill
 import dev.glassomui.GlassomRow
@@ -248,6 +256,7 @@ fun AlarmEditorSheet(
         ).formattedDeadlineClock
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     GlassomSheet(
         visible = visible && initialAlarm != null,
         title = if (isNew) "새 알람 추가" else "알람 편집",
@@ -945,89 +954,115 @@ fun AlarmEditorSheet(
 
         SheetDivider()
 
-        // 8. Bottom Action Bar: Preview + Primary Tinted Liquid Glass Save CTA
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        // 8. Fixed bottom action bar lives in the overlay below (always tappable).
+        Spacer(modifier = Modifier.height(104.dp))
+        }
+        // Fixed bottom action bar: stays at the screen bottom while the sheet
+        // content scrolls, so Test / Save are always tappable.
+        AnimatedVisibility(
+            visible = visible && initialAlarm != null,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(150)),
+            modifier = Modifier.align(Alignment.BottomCenter)
         ) {
-            GlassomButton(
-                text = if (isPreviewing) "중지" else "테스트",
-                onClick = {
-                    val (cs, ce) = if (audioDurationMs > 0L) {
-                        AlarmAudioUtils.clampClipRange(soundStartMs, soundEndMs, audioDurationMs)
-                    } else {
-                        soundStartMs to soundEndMs
-                    }
-                    onTogglePreview(
-                        AlarmPreviewConfig(
-                            soundEnabled = soundEnabled,
-                            soundUri = soundUri,
-                            soundStartMs = cs,
-                            soundEndMs = if (audioDurationMs > 0L && ce >= audioDurationMs) 0L else ce,
-                            vibrationEnabled = vibrationEnabled,
-                            vibrationIntensity = vibrationIntensity,
-                            vibrationPattern = vibrationPattern,
-                            customTimings = customTimings
-                        )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .navigationBarsPadding()
+                    .padding(bottom = 20.dp)
+            ) {
+                ScrollEdgeFade(height = 40.dp, atTop = true)
+                Spacer(modifier = Modifier.height(10.dp))
+                GlassomCard(
+                    compact = true,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                    GlassomButton(
+                        text = if (isPreviewing) "중지" else "테스트",
+                        onClick = {
+                            val (cs, ce) = if (audioDurationMs > 0L) {
+                                AlarmAudioUtils.clampClipRange(soundStartMs, soundEndMs, audioDurationMs)
+                            } else {
+                                soundStartMs to soundEndMs
+                            }
+                            onTogglePreview(
+                                AlarmPreviewConfig(
+                                    soundEnabled = soundEnabled,
+                                    soundUri = soundUri,
+                                    soundStartMs = cs,
+                                    soundEndMs = if (audioDurationMs > 0L && ce >= audioDurationMs) 0L else ce,
+                                    vibrationEnabled = vibrationEnabled,
+                                    vibrationIntensity = vibrationIntensity,
+                                    vibrationPattern = vibrationPattern,
+                                    customTimings = customTimings
+                                )
+                            )
+                        },
+                        enabled = soundEnabled || vibrationEnabled,
+                        variant = GlassomButtonVariant.Default,
+                        modifier = Modifier.clip(CircleShape),
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (isPreviewing) Icons.Outlined.Stop else Icons.Outlined.GraphicEq,
+                                contentDescription = "테스트",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     )
-                },
-                enabled = soundEnabled || vibrationEnabled,
-                variant = GlassomButtonVariant.Default,
-                modifier = Modifier.clip(CircleShape),
-                leadingIcon = {
-                    Icon(
-                        imageVector = if (isPreviewing) Icons.Outlined.Stop else Icons.Outlined.GraphicEq,
-                        contentDescription = "테스트",
-                        modifier = Modifier.size(18.dp)
+        
+                    GlassomButton(
+                        text = "알람 저장",
+                        onClick = {
+                            onStopPreview()
+                            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                            onSave(
+                                base.copy(
+                                    hour = hour,
+                                    minute = minute,
+                                    label = label.trim(),
+                                    groupId = groupId,
+                                    groupName = groupName.trim(),
+                                    enabled = true,
+                                    repeatDays = repeatDays,
+                                    soundEnabled = soundEnabled,
+                                    soundUri = soundUri,
+                                    soundTitle = soundTitle,
+                                    soundStartMs = soundStartMs,
+                                    soundEndMs = soundEndMs,
+                                    vibrationEnabled = vibrationEnabled,
+                                    vibrationIntensity = vibrationIntensity,
+                                    vibrationPattern = vibrationPattern,
+                                    customVibrationTimings = customTimings,
+                                    snoozeMinutes = snoozeMinutes,
+                                    maxSnoozeCount = maxSnoozeCount,
+                                    snoozeUsedCount = 0,
+                                    snoozeUntilEpochMillis = null,
+                                    deadlineEnabled = deadlineEnabled && missionType.requiresMissionUi,
+                                    deadlineOffsetMinutes = deadlineOffsetMinutes,
+                                    activeDeadlineEpochMillis = null,
+                                    missionType = missionType,
+                                    missionTargetCount = missionTargetCount,
+                                    missionDifficulty = missionDifficulty,
+                                    nfcTagUid = nfcTagUid,
+                                    nfcTagName = nfcTagName,
+                                    firstTriggeredEpochMillis = null
+                                )
+                            )
+                        },
+                        variant = GlassomButtonVariant.Primary,
+                        fullWidth = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
                     )
                 }
-            )
-
-            GlassomButton(
-                text = "알람 저장",
-                onClick = {
-                    onStopPreview()
-                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                    onSave(
-                        base.copy(
-                            hour = hour,
-                            minute = minute,
-                            label = label.trim(),
-                            groupId = groupId,
-                            groupName = groupName.trim(),
-                            enabled = true,
-                            repeatDays = repeatDays,
-                            soundEnabled = soundEnabled,
-                            soundUri = soundUri,
-                            soundTitle = soundTitle,
-                            soundStartMs = soundStartMs,
-                            soundEndMs = soundEndMs,
-                            vibrationEnabled = vibrationEnabled,
-                            vibrationIntensity = vibrationIntensity,
-                            vibrationPattern = vibrationPattern,
-                            customVibrationTimings = customTimings,
-                            snoozeMinutes = snoozeMinutes,
-                            maxSnoozeCount = maxSnoozeCount,
-                            snoozeUsedCount = 0,
-                            snoozeUntilEpochMillis = null,
-                            deadlineEnabled = deadlineEnabled && missionType.requiresMissionUi,
-                            deadlineOffsetMinutes = deadlineOffsetMinutes,
-                            activeDeadlineEpochMillis = null,
-                            missionType = missionType,
-                            missionTargetCount = missionTargetCount,
-                            missionDifficulty = missionDifficulty,
-                            nfcTagUid = nfcTagUid,
-                            nfcTagName = nfcTagName,
-                            firstTriggeredEpochMillis = null
-                        )
-                    )
-                },
-                variant = GlassomButtonVariant.Primary,
-                fullWidth = true,
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(CircleShape)
-            )
+            }
+        }
         }
     }
 }
