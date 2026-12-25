@@ -63,6 +63,7 @@ data class AlarmItem(
     val soundTitle: String = DEFAULT_SOUND_TITLE,
     val soundStartMs: Long = 0L,
     val soundEndMs: Long = 0L, // 0L = play to end of track
+    val soundVolumePercent: Int = DEFAULT_SOUND_VOLUME_PERCENT, // 10..100 normal, 105..200 boosted
     val vibrationEnabled: Boolean = true,
     val vibrationIntensity: Int = 85,
     val vibrationPattern: VibrationPattern = VibrationPattern.RHYTHM,
@@ -144,13 +145,23 @@ data class AlarmItem(
             return String.format(Locale.US, "%s %d:%02d", period, h12, dm)
         }
 
+    val isSoundBoosted: Boolean
+        get() = soundVolumePercent > DEFAULT_SOUND_VOLUME_PERCENT
+
     val alertSummary: String
-        get() = when {
-            soundEnabled && vibrationEnabled ->
-                "소리 · ${vibrationPattern.displayName} ${vibrationIntensity}%"
-            soundEnabled -> "소리만 ($soundTitle)"
-            vibrationEnabled -> "진동만 · ${vibrationPattern.displayName} ${vibrationIntensity}%"
-            else -> "무음 (화면 알림)"
+        get() {
+            val soundLabel = when {
+                soundVolumePercent > DEFAULT_SOUND_VOLUME_PERCENT -> "소리 ${soundVolumePercent}% 증폭"
+                soundVolumePercent != DEFAULT_SOUND_VOLUME_PERCENT -> "소리 ${soundVolumePercent}%"
+                else -> "소리"
+            }
+            return when {
+                soundEnabled && vibrationEnabled ->
+                    "$soundLabel · ${vibrationPattern.displayName} ${vibrationIntensity}%"
+                soundEnabled -> "$soundLabel ($soundTitle)"
+                vibrationEnabled -> "진동만 · ${vibrationPattern.displayName} ${vibrationIntensity}%"
+                else -> "무음 (화면 알림)"
+            }
         }
 
     val missionSummary: String
@@ -169,6 +180,10 @@ data class AlarmItem(
 
     companion object {
         const val DEFAULT_SOUND_TITLE = "기본 알람음"
+        const val MIN_SOUND_VOLUME_PERCENT = 10
+        const val DEFAULT_SOUND_VOLUME_PERCENT = 100
+        const val MAX_SOUND_VOLUME_PERCENT = 200
+        val SOUND_VOLUME_PRESETS = listOf(50, 100, 150, 200)
         const val MAX_MEMO_LENGTH = 200
         val SNOOZE_OPTIONS = listOf(0, 3, 5, 10)
         val MAX_SNOOZE_OPTIONS = listOf(1, 3, 0) // 1회, 3회, 무제한(0)
@@ -187,11 +202,19 @@ data class AlarmGroup(
     val name: String
 )
 
+/** Reusable custom alarm sound (imported music file or picked system ringtone). */
+data class SavedAlarmSound(
+    val uriString: String,
+    val title: String,
+    val addedAtMillis: Long = 0L
+)
+
 data class AlarmPreviewConfig(
     val soundEnabled: Boolean,
     val soundUri: String?,
     val soundStartMs: Long = 0L,
     val soundEndMs: Long = 0L,
+    val soundVolumePercent: Int = AlarmItem.DEFAULT_SOUND_VOLUME_PERCENT,
     val vibrationEnabled: Boolean,
     val vibrationIntensity: Int,
     val vibrationPattern: VibrationPattern,

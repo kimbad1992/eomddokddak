@@ -62,6 +62,7 @@ class MainActivity : ComponentActivity() {
             val alarms by alarmViewModel.alarms.collectAsStateWithLifecycle()
             val alarmLogs by alarmViewModel.alarmLogs.collectAsStateWithLifecycle()
             val lastReadLogId by alarmViewModel.lastReadLogId.collectAsStateWithLifecycle()
+            val savedAlarmSounds by alarmViewModel.savedSounds.collectAsStateWithLifecycle()
             val activeRinging by alarmViewModel.activeRinging.collectAsStateWithLifecycle()
             val alarmBanner by alarmViewModel.statusBanner.collectAsStateWithLifecycle()
             val isAlarmPreviewing by alarmViewModel.isPreviewing.collectAsStateWithLifecycle()
@@ -164,7 +165,11 @@ class MainActivity : ComponentActivity() {
                     onCancelAlarmSnooze = alarmViewModel::cancelSnooze,
                     onTestRingAlarm = alarmViewModel::testRingAlarm,
                     onToggleAlarmPreview = alarmViewModel::toggleEditorPreview,
+                    onUpdateAlarmPreviewVolume = alarmViewModel::updatePreviewVolume,
                     onStopAlarmPreview = alarmViewModel::stopPreview,
+                    savedAlarmSounds = savedAlarmSounds,
+                    onRecordSavedAlarmSound = alarmViewModel::recordSavedSound,
+                    onRemoveSavedAlarmSound = alarmViewModel::removeSavedSound,
                     onAlarmStrengthSample = alarmViewModel::playStrengthSample,
                     onAlarmLiveTouchStart = alarmViewModel::startLiveTouchHold,
                     onAlarmLiveTouchEnd = alarmViewModel::stopLiveTouchHold,

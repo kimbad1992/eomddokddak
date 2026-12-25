@@ -13,6 +13,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
+import kotlin.math.pow
+import kotlin.math.roundToInt
 
 enum class BuiltInAlarmSound(
     val uriString: String,
@@ -28,6 +30,16 @@ enum class BuiltInAlarmSound(
         uriString = "builtin://alarm_2",
         displayName = "꼬끼오 기상",
         rawResId = R.raw.alarm_builtin_2
+    ),
+    TTORI_WAKEUP(
+        uriString = "builtin://alarm_3",
+        displayName = "또리",
+        rawResId = R.raw.alarm_builtin_3
+    ),
+    COOKIE_SONG(
+        uriString = "builtin://alarm_4",
+        displayName = "쿠키송",
+        rawResId = R.raw.alarm_builtin_4
     );
 
     companion object {
@@ -50,10 +62,58 @@ data class ImportedAlarmAudio(
 object AlarmAudioUtils {
 
     const val MIN_CLIP_DURATION_MS = 1_000L
+    const val MAX_BOOST_MILLIBELS = 1_500 // +15.0 dB via Android LoudnessEnhancer
 
     private val AUDIO_EXTENSIONS = setOf(
         "mp3", "m4a", "flac", "wav", "ogg", "aac", "opus", "amr", "wma", "3gp", "mp4", "mkv"
     )
+
+    fun clampSoundVolumePercent(percent: Int): Int {
+        return percent.coerceIn(
+            AlarmItem.MIN_SOUND_VOLUME_PERCENT,
+            AlarmItem.MAX_SOUND_VOLUME_PERCENT
+        )
+    }
+
+    fun isVolumeBoosted(percent: Int): Boolean {
+        return clampSoundVolumePercent(percent) > AlarmItem.DEFAULT_SOUND_VOLUME_PERCENT
+    }
+
+    /**
+     * Converts 10%..200% into MediaPlayer linear gain (0.04..1.0).
+     * 10%..100% uses a smooth perceptual curve; >100% holds player gain at 1.0
+     * and applies digital loudness boost via [computeBoostMillibels].
+     */
+    fun computePlayerLinearGain(percent: Int): Float {
+        val clamped = clampSoundVolumePercent(percent)
+        if (clamped >= AlarmItem.DEFAULT_SOUND_VOLUME_PERCENT) return 1.0f
+        val normalized = clamped / 100f
+        return normalized.pow(1.45f).coerceIn(0.04f, 1.0f)
+    }
+
+    /**
+     * Converts 101%..200% into Android LoudnessEnhancer target gain in millibels
+     * (0 mB at <=100%, up to +1500 mB / +15.0 dB at 200%).
+     */
+    fun computeBoostMillibels(percent: Int): Int {
+        val clamped = clampSoundVolumePercent(percent)
+        if (clamped <= AlarmItem.DEFAULT_SOUND_VOLUME_PERCENT) return 0
+        val boostRatio = (clamped - AlarmItem.DEFAULT_SOUND_VOLUME_PERCENT) /
+            (AlarmItem.MAX_SOUND_VOLUME_PERCENT - AlarmItem.DEFAULT_SOUND_VOLUME_PERCENT).toFloat()
+        return (boostRatio * MAX_BOOST_MILLIBELS).roundToInt().coerceIn(0, MAX_BOOST_MILLIBELS)
+    }
+
+    /** Formats boost decibels for compact UI captions (e.g. "+7.5 dB", "+15 dB"). */
+    fun formatBoostDecibels(percent: Int): String {
+        val mb = computeBoostMillibels(percent)
+        if (mb <= 0) return "0 dB"
+        val tenths = (mb / 10.0).roundToInt() // 10 mB = 0.1 dB
+        return if (tenths % 10 == 0) {
+            "+${tenths / 10} dB"
+        } else {
+            String.format(Locale.US, "+%.1f dB", tenths / 10.0)
+        }
+    }
 
     fun cleanAudioDisplayName(rawName: String?): String {
         val trimmed = rawName?.trim().orEmpty()
@@ -109,6 +169,69 @@ object AlarmAudioUtils {
 }
 
 /**
+ * Pure-Kotlin manager for the reusable saved alarm sound list (deduplicated, MRU-ordered,
+ * and auto-seeded from existing alarms' custom sounds).
+ */
+object SavedAlarmSoundLibrary {
+
+    const val MAX_SAVED_SOUNDS = 12
+
+    fun isReusableCustomSound(uriString: String?): Boolean {
+        if (uriString.isNullOrBlank()) return false
+        return BuiltInAlarmSound.fromUri(uriString) == null
+    }
+
+    fun record(
+        existing: List<SavedAlarmSound>,
+        uriString: String?,
+        title: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<SavedAlarmSound> {
+        if (!isReusableCustomSound(uriString)) return existing
+        val normalizedUri = uriString!!.trim()
+        val cleanTitle = title.trim().ifBlank { "내 알람음" }
+        val updated = SavedAlarmSound(
+            uriString = normalizedUri,
+            title = cleanTitle,
+            addedAtMillis = nowMillis
+        )
+        return (listOf(updated) + existing.filterNot { it.uriString == normalizedUri })
+            .take(MAX_SAVED_SOUNDS)
+    }
+
+    fun remove(existing: List<SavedAlarmSound>, uriString: String): List<SavedAlarmSound> {
+        return existing.filterNot { it.uriString == uriString }
+    }
+
+    /**
+     * Merges any custom sounds already attached to existing alarms into [existing]
+     * without duplicating URIs or reordering already-saved entries.
+     */
+    fun seedFromAlarms(
+        existing: List<SavedAlarmSound>,
+        alarms: List<AlarmItem>
+    ): List<SavedAlarmSound> {
+        val seen = existing.mapTo(LinkedHashSet()) { it.uriString }
+        val result = existing.toMutableList()
+        for (alarm in alarms) {
+            val uri = alarm.soundUri?.trim()
+            if (!isReusableCustomSound(uri) || uri == null) continue
+            if (seen.add(uri)) {
+                result.add(
+                    SavedAlarmSound(
+                        uriString = uri,
+                        title = alarm.soundTitle.trim().ifBlank { "내 알람음" },
+                        addedAtMillis = 0L
+                    )
+                )
+            }
+            if (result.size >= MAX_SAVED_SOUNDS) break
+        }
+        return result.take(MAX_SAVED_SOUNDS)
+    }
+}
+
+/**
  * Handles importing local audio files into app-private storage (surviving reboots and
  * HyperOS background restrictions without requiring storage permissions), resolving
  * built-in raw resources, and reading media durations for the A-B loop picker.
@@ -122,6 +245,16 @@ object AlarmMediaHelper {
         if (uriString.isNullOrBlank()) return false
         if (BuiltInAlarmSound.fromUri(uriString) != null) return false
         return uriString.startsWith("file:") || uriString.contains("document") || uriString.contains("external")
+    }
+
+    /** Returns false only when a local file:// copy no longer exists on disk. */
+    fun isLocalFilePresentIfFileUri(uriString: String?): Boolean {
+        if (uriString.isNullOrBlank()) return false
+        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return false
+        if (uri.scheme != "file") return true
+        val path = uri.path ?: return false
+        val file = File(path)
+        return file.exists() && file.length() > 0L
     }
 
     fun openBuiltInAssetFd(context: Context, uriString: String?): AssetFileDescriptor? {

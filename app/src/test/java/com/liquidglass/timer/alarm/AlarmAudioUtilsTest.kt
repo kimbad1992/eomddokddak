@@ -64,4 +64,66 @@ class AlarmAudioUtilsTest {
         assertEquals(72_000L, decoded[0].soundEndMs)
         assertEquals("0:42~1:12", decoded[0].soundClipLabel)
     }
+
+    @Test
+    fun soundVolumeAndLoudnessBoostMathScalesMonotonically() {
+        assertEquals(10, AlarmAudioUtils.clampSoundVolumePercent(0))
+        assertEquals(200, AlarmAudioUtils.clampSoundVolumePercent(350))
+
+        assertFalse(AlarmAudioUtils.isVolumeBoosted(100))
+        assertTrue(AlarmAudioUtils.isVolumeBoosted(105))
+
+        val gain10 = AlarmAudioUtils.computePlayerLinearGain(10)
+        val gain50 = AlarmAudioUtils.computePlayerLinearGain(50)
+        val gain100 = AlarmAudioUtils.computePlayerLinearGain(100)
+        val gain200 = AlarmAudioUtils.computePlayerLinearGain(200)
+        assertTrue(gain10 < gain50)
+        assertTrue(gain50 < gain100)
+        assertEquals(1.0f, gain100, 0.0001f)
+        assertEquals(1.0f, gain200, 0.0001f)
+
+        assertEquals(0, AlarmAudioUtils.computeBoostMillibels(50))
+        assertEquals(0, AlarmAudioUtils.computeBoostMillibels(100))
+        assertEquals(750, AlarmAudioUtils.computeBoostMillibels(150))
+        assertEquals(1500, AlarmAudioUtils.computeBoostMillibels(200))
+        assertEquals("+7.5 dB", AlarmAudioUtils.formatBoostDecibels(150))
+        assertEquals("+15 dB", AlarmAudioUtils.formatBoostDecibels(200))
+    }
+
+    @Test
+    fun builtInAlarmSoundsIncludeAllFourTracks() {
+        assertEquals(4, BuiltInAlarmSound.entries.size)
+        assertEquals(BuiltInAlarmSound.HORN_WAKEUP, BuiltInAlarmSound.fromUri("builtin://alarm_1"))
+        assertEquals(BuiltInAlarmSound.ROOSTER_WAKEUP, BuiltInAlarmSound.fromUri("builtin://alarm_2"))
+        assertEquals(BuiltInAlarmSound.TTORI_WAKEUP, BuiltInAlarmSound.fromUri("builtin://alarm_3"))
+        assertEquals(BuiltInAlarmSound.COOKIE_SONG, BuiltInAlarmSound.fromUri("builtin://alarm_4"))
+    }
+
+    @Test
+    fun savedAlarmSoundLibraryDeduplicatesSeedsAndRoundTripsCodec() {
+        val existingAlarms = listOf(
+            AlarmItem(id = 1L, hour = 7, minute = 0, soundUri = BuiltInAlarmSound.TTORI_WAKEUP.uriString, soundTitle = "또리"),
+            AlarmItem(id = 2L, hour = 8, minute = 0, soundUri = "file:///data/alarm_1.mp3", soundTitle = "아침 재즈"),
+            AlarmItem(id = 3L, hour = 9, minute = 0, soundUri = "file:///data/alarm_1.mp3", soundTitle = "아침 재즈")
+        )
+        var list = SavedAlarmSoundLibrary.seedFromAlarms(emptyList(), existingAlarms)
+        assertEquals(1, list.size)
+        assertEquals("file:///data/alarm_1.mp3", list[0].uriString)
+
+        // Built-in sounds are ignored by reusable saved list
+        list = SavedAlarmSoundLibrary.record(list, BuiltInAlarmSound.COOKIE_SONG.uriString, "쿠키송", 100L)
+        assertEquals(1, list.size)
+
+        // Newly chosen track moves to front, escaping pipe/backslash cleanly
+        list = SavedAlarmSoundLibrary.record(list, "content://media/audio/42", "곡 | A\\B", 200L)
+        assertEquals(2, list.size)
+        assertEquals("content://media/audio/42", list[0].uriString)
+
+        val decoded = SavedAlarmSoundCodec.decode(SavedAlarmSoundCodec.encode(list))
+        assertEquals(list, decoded)
+
+        val removed = SavedAlarmSoundLibrary.remove(decoded, "file:///data/alarm_1.mp3")
+        assertEquals(1, removed.size)
+        assertEquals("content://media/audio/42", removed[0].uriString)
+    }
 }

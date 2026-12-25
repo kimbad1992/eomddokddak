@@ -26,6 +26,9 @@ object AlarmRepository {
     private val _lastReadLogId = MutableStateFlow(0L)
     val lastReadLogId: StateFlow<Long> = _lastReadLogId.asStateFlow()
 
+    private val _savedSounds = MutableStateFlow<List<SavedAlarmSound>>(emptyList())
+    val savedSounds: StateFlow<List<SavedAlarmSound>> = _savedSounds.asStateFlow()
+
     @Volatile
     private var store: AlarmStore? = null
 
@@ -39,11 +42,25 @@ object AlarmRepository {
             if (store == null) {
                 val created = AlarmStore(context)
                 store = created
-                _alarms.value = created.loadAll().sortedWith(compareBy({ it.hour }, { it.minute }, { it.id }))
+                val loadedAlarms = created.loadAll().sortedWith(compareBy({ it.hour }, { it.minute }, { it.id }))
+                _alarms.value = loadedAlarms
+                val loadedSounds = created.loadSavedSounds()
+                val seeded = SavedAlarmSoundLibrary.seedFromAlarms(loadedSounds, loadedAlarms)
+                    .filter { AlarmMediaHelper.isLocalFilePresentIfFileUri(it.uriString) }
+                _savedSounds.value = seeded
+                if (seeded != loadedSounds) {
+                    created.saveSavedSounds(seeded)
+                }
             } else if (unlocked) {
                 val reloaded = store?.loadAll()
                 if (reloaded != null && _alarms.value.isEmpty() && reloaded.isNotEmpty()) {
                     _alarms.value = reloaded.sortedWith(compareBy({ it.hour }, { it.minute }, { it.id }))
+                    val seeded = SavedAlarmSoundLibrary.seedFromAlarms(_savedSounds.value, _alarms.value)
+                        .filter { AlarmMediaHelper.isLocalFilePresentIfFileUri(it.uriString) }
+                    if (seeded != _savedSounds.value) {
+                        _savedSounds.value = seeded
+                        store?.saveSavedSounds(seeded)
+                    }
                 }
             }
             if (logStore == null && unlocked) {
@@ -105,6 +122,23 @@ object AlarmRepository {
         if (maxId > _lastReadLogId.value) {
             _lastReadLogId.value = maxId
             logStore?.saveLastReadLogId(maxId)
+        }
+    }
+
+    fun recordSavedSound(uriString: String?, title: String) {
+        if (!SavedAlarmSoundLibrary.isReusableCustomSound(uriString)) return
+        _savedSounds.update { current ->
+            val next = SavedAlarmSoundLibrary.record(current, uriString, title)
+            store?.saveSavedSounds(next)
+            next
+        }
+    }
+
+    fun removeSavedSound(uriString: String) {
+        _savedSounds.update { current ->
+            val next = SavedAlarmSoundLibrary.remove(current, uriString)
+            store?.saveSavedSounds(next)
+            next
         }
     }
 

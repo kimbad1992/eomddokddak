@@ -30,6 +30,7 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
     val activeRinging: StateFlow<ActiveRingingAlarm?> = AlarmRepository.activeRinging
     val alarmLogs: StateFlow<List<AlarmLogEntry>> = AlarmRepository.logs
     val lastReadLogId: StateFlow<Long> = AlarmRepository.lastReadLogId
+    val savedSounds: StateFlow<List<SavedAlarmSound>> = AlarmRepository.savedSounds
 
     private val _isPreviewing = MutableStateFlow(false)
     val isPreviewing: StateFlow<Boolean> = _isPreviewing.asStateFlow()
@@ -98,6 +99,7 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         }
         val normalized = resolveGroup(draft).copy(
             enabled = true,
+            soundVolumePercent = AlarmAudioUtils.clampSoundVolumePercent(draft.soundVolumePercent),
             deleteAfterRing = draft.deleteAfterRing && draft.repeatDays.isEmpty(),
             memo = draft.memo.trim().take(AlarmItem.MAX_MEMO_LENGTH),
             snoozeUntilEpochMillis = null,
@@ -114,6 +116,9 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         AlarmRepository.upsert(normalized)
+        if (normalized.soundEnabled) {
+            AlarmRepository.recordSavedSound(normalized.soundUri, normalized.soundTitle)
+        }
         _undoToastState.update { it.removeById(normalized.id) }
         pruneUnusedMediaAsync()
         AlarmScheduler.cancelSnooze(appContext, normalized.id)
@@ -353,6 +358,21 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         AlarmRepository.markAllLogsRead()
     }
 
+    fun recordSavedSound(uriString: String?, title: String) {
+        AlarmRepository.recordSavedSound(uriString, title)
+    }
+
+    fun removeSavedSound(uriString: String) {
+        AlarmRepository.removeSavedSound(uriString)
+        pruneUnusedMediaAsync()
+    }
+
+    fun updatePreviewVolume(volumePercent: Int) {
+        if (_isPreviewing.value) {
+            soundPreview.updateLiveVolume(volumePercent)
+        }
+    }
+
     fun toggleEditorPreview(config: AlarmPreviewConfig) {
         if (_isPreviewing.value) {
             stopPreview()
@@ -366,7 +386,8 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
             soundPreview.playPreview(
                 soundUriString = config.soundUri,
                 startMs = config.soundStartMs,
-                endMs = config.soundEndMs
+                endMs = config.soundEndMs,
+                volumePercent = config.soundVolumePercent
             )
         }
         if (config.vibrationEnabled) {
@@ -391,7 +412,8 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
     private fun pruneUnusedMediaAsync() {
         val activeUris = AlarmRepository.alarms.value.mapNotNull { it.soundUri }
         val undoUris = _undoToastState.value.deletedAlarms.mapNotNull { it.soundUri }
-        val referenced = (activeUris + undoUris).toSet()
+        val savedUris = AlarmRepository.savedSounds.value.map { it.uriString }
+        val referenced = (activeUris + undoUris + savedUris).toSet()
         viewModelScope.launch(Dispatchers.IO) {
             AlarmMediaHelper.pruneUnusedMediaFiles(appContext, referenced)
         }

@@ -7,12 +7,13 @@ import org.junit.Test
 class AlarmCodecGroupTest {
 
     @Test
-    fun groupedAlarmRoundTripsThroughCodecV7() {
+    fun groupedAlarmRoundTripsThroughCodecV8() {
         val alarm = AlarmItem(
             id = 101L,
             hour = 7,
             minute = 5,
             label = "출근",
+            soundVolumePercent = 165,
             groupId = 1001L,
             groupName = "평일 기상",
             scheduledTriggerEpochMillis = 1_800_000_000_000L,
@@ -26,10 +27,25 @@ class AlarmCodecGroupTest {
         assertEquals(1001L, decoded[0].groupId)
         assertEquals("평일 기상", decoded[0].groupName)
         assertEquals("출근", decoded[0].label)
+        assertEquals(165, decoded[0].soundVolumePercent)
         assertEquals(1_800_000_000_000L, decoded[0].scheduledTriggerEpochMillis)
         assertEquals(true, decoded[0].deleteAfterRing)
         assertEquals("약 먹기\n여권|충전기\\챙기기", decoded[0].memo)
-        assertTrue(encoded.startsWith("v7|"))
+        assertTrue(encoded.startsWith("v8|"))
+    }
+
+    @Test
+    fun legacyV7LineDecodesWithDefaultSoundVolume100() {
+        val v7Line = listOf(
+            "v7", "112", "7", "15", "기상", "1", "", "1", "", "기상 나팔", "1", "85",
+            "rhythm", "", "5", "", "3", "0", "0", "15", "", "slide", "20", "2", "", "",
+            "0", "0", "", "0", "", "1800000000000", "1", "약 챙기기"
+        ).joinToString("|")
+        val decoded = AlarmCodec.decode(v7Line).single()
+        assertEquals(112L, decoded.id)
+        assertEquals(true, decoded.deleteAfterRing)
+        assertEquals("약 챙기기", decoded.memo)
+        assertEquals(AlarmItem.DEFAULT_SOUND_VOLUME_PERCENT, decoded.soundVolumePercent)
     }
 
     @Test
