@@ -22,9 +22,11 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
@@ -313,9 +315,18 @@ fun AlarmEditorSheet(
     val editorScrollState = rememberScrollState()
     val sectionOffsets = remember(openSession, base.id) { mutableStateMapOf<AlarmEditorSection, Int>() }
     var jumpingTarget by remember(openSession, base.id) { mutableStateOf<AlarmEditorSection?>(null) }
+    var isTimeKeyboardMode by remember(openSession, base.id) { mutableStateOf(false) }
     val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+    val isCompactInputMode = isImeVisible
     val lookaheadPx = with(density) { 44.dp.roundToPx() }
     val topPaddingPx = with(density) { 10.dp.roundToPx() }
+
+    LaunchedEffect(isTimeKeyboardMode) {
+        if (isTimeKeyboardMode) {
+            editorScrollState.animateScrollTo(0)
+        }
+    }
 
     val activeSection by remember(editorScrollState, sectionOffsets) {
         derivedStateOf {
@@ -377,7 +388,7 @@ fun AlarmEditorSheet(
     GlassomSheet(
         visible = sheetVisible,
         title = if (isNew) "새 알람 추가" else "알람 편집",
-        maxHeightFraction = 0.64f,
+        maxHeightFraction = if (isCompactInputMode) 0.96f else 0.64f,
         scrollState = editorScrollState,
         onDismiss = {
             onStopPreview()
@@ -390,22 +401,26 @@ fun AlarmEditorSheet(
                 modifier = Modifier.size(22.dp)
             )
         },
-        headerSubContent = {
-            AlarmEditorQuickJumpBar(
-                activeSection = activeSection,
-                onSelectSection = { target ->
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    val targetY = ((sectionOffsets[target] ?: 0) - topPaddingPx).coerceAtLeast(0)
-                    coroutineScope.launch {
-                        jumpingTarget = target
-                        try {
-                            editorScrollState.animateScrollTo(targetY)
-                        } finally {
-                            jumpingTarget = null
+        headerSubContent = if (isCompactInputMode) {
+            null
+        } else {
+            {
+                AlarmEditorQuickJumpBar(
+                    activeSection = activeSection,
+                    onSelectSection = { target ->
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        val targetY = ((sectionOffsets[target] ?: 0) - topPaddingPx).coerceAtLeast(0)
+                        coroutineScope.launch {
+                            jumpingTarget = target
+                            try {
+                                editorScrollState.animateScrollTo(targetY)
+                            } finally {
+                                jumpingTarget = null
+                            }
                         }
                     }
-                }
-            )
+                )
+            }
         },
         footer = {
             AnimatedVisibility(visible = timeConflict != null) {
@@ -549,7 +564,8 @@ fun AlarmEditorSheet(
                 hour = hour,
                 minute = minute,
                 onHourChange = { hour = it },
-                onMinuteChange = { minute = it }
+                onMinuteChange = { minute = it },
+                onKeyboardModeChange = { isTimeKeyboardMode = it }
             )
         }
 
@@ -1166,12 +1182,18 @@ fun AlarmEditorSheet(
             }
         ) {
             if (vibrationEnabled) {
-                FlowRow(
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     VibrationPattern.entries.forEach { pattern ->
+                        val pillWeight = when (pattern) {
+                            VibrationPattern.RHYTHM -> 0.85f
+                            VibrationPattern.HEARTBEAT -> 1.05f
+                            VibrationPattern.CONTINUOUS -> 1.15f
+                            VibrationPattern.CUSTOM -> 0.95f
+                        }
                         GlassomChoicePill(
                             text = pattern.displayName,
                             selected = vibrationPattern == pattern,
@@ -1183,21 +1205,27 @@ fun AlarmEditorSheet(
                                     vibrationPattern = pattern
                                 }
                             },
-                            modifier = Modifier.clip(CircleShape)
+                            compact = true,
+                            modifier = Modifier
+                                .weight(pillWeight)
+                                .clip(CircleShape)
                         )
                     }
-                    GlassomButton(
-                        text = "직접 만들기",
-                        onClick = { onRequestVibrationCustomizer(customTimings, vibrationIntensity) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.Edit,
-                                contentDescription = "커스텀 진동",
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    )
                 }
+
+                GlassomButton(
+                    text = "커스텀 진동 직접 만들기",
+                    onClick = { onRequestVibrationCustomizer(customTimings, vibrationIntensity) },
+                    fullWidth = true,
+                    modifier = Modifier.clip(CircleShape),
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = "커스텀 진동",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
 
                 GlassomSlider(
                     label = "진동 세기",

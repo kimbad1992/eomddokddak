@@ -302,18 +302,27 @@ private fun VibrationControlSection(
             }
         }
 
-        // Pattern pills strictly >= 44dp via FlowRow
-        FlowRow(
+        // Single-line balanced 4-pattern row (all >= 44dp touch height, never wraps to 2 lines)
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             VibrationPattern.entries.forEach { pattern ->
+                val pillWeight = when (pattern) {
+                    VibrationPattern.RHYTHM -> 0.85f
+                    VibrationPattern.HEARTBEAT -> 1.05f
+                    VibrationPattern.CONTINUOUS -> 1.15f
+                    VibrationPattern.CUSTOM -> 0.95f
+                }
                 GlassomChoicePill(
                     text = pattern.displayName,
                     selected = pattern == vibrationPattern,
                     onClick = { onSelectPattern(pattern) },
-                    modifier = Modifier.clip(CircleShape)
+                    compact = true,
+                    modifier = Modifier
+                        .weight(pillWeight)
+                        .clip(CircleShape)
                 )
             }
         }

@@ -31,12 +31,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -86,6 +88,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -777,6 +780,7 @@ fun GlassomChoicePill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     circular: Boolean = false,
+    compact: Boolean = false,
 ) {
     val palette = LocalGlassomPalette.current
     val backdrop = LocalGlassomBackdrop.current
@@ -803,15 +807,16 @@ fun GlassomChoicePill(
             .clip(CircleShape)
             .semantics { this.selected = selected; this.role = Role.Tab }
             .clickable(onClick = onClick)
-            .padding(horizontal = if (circular) 0.dp else 16.dp),
+            .padding(horizontal = if (circular) 0.dp else if (compact) 8.dp else 16.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
             color = fg,
-            fontSize = 14.sp,
+            fontSize = if (compact) 13.sp else 14.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -914,7 +919,7 @@ fun GlassomPillNav(
             .navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 12.dp)
             .fillMaxWidth()
-            .height(64.dp)
+            .height(68.dp)
             .glassomPane(radiusDp = GlassomTokens.RadiusDp.PILL.dp, role = GlassOptics.Role.DOCK, frostLevel = 0f)
             .clip(CircleShape)
             .padding(6.dp),
@@ -958,16 +963,20 @@ fun GlassomPillNav(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = { onSelect(idx) },
-                        ),
+                        )
+                        .padding(top = 3.dp, bottom = 1.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
                 ) {
                     CompositionLocalProvider(LocalContentColor provides fg) { icon() }
                     Text(
                         text = label,
                         color = fg,
-                        fontSize = 13.sp,
-                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.SemiBold,
+                        style = TextStyle(
+                            fontSize = 12.sp,
+                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.SemiBold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
                         maxLines = 1,
                     )
                 }
@@ -1271,6 +1280,9 @@ fun GlassomSheet(
     val baseScrim = Color(GlassomTokens.Scrim.SHEET_BACKDROP)
     val scrimColor = baseScrim.copy(alpha = (baseScrim.alpha * scrimAlphaScale.coerceIn(0f, 1f)))
 
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn(animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)),
@@ -1289,10 +1301,16 @@ fun GlassomSheet(
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(horizontal = 16.dp, vertical = 16.dp),
+                .padding(horizontal = 16.dp, vertical = if (isImeVisible) 8.dp else 16.dp),
             contentAlignment = Alignment.Center,
         ) {
-            val targetMax = maxHeight * maxHeightFraction.coerceIn(0.35f, 0.92f)
+            // Expand sheet to use full available viewport above soft keyboard so inputs are never clipped
+            val effectiveFraction = if (isImeVisible) {
+                maxOf(maxHeightFraction, 0.96f).coerceAtMost(0.98f)
+            } else {
+                maxHeightFraction.coerceIn(0.35f, 0.92f)
+            }
+            val targetMax = maxHeight * effectiveFraction
             val maxSheetHeight = targetMax
                 .coerceAtLeast(300.dp.coerceAtMost(maxHeight))
                 .coerceAtMost(maxHeight)
@@ -1340,7 +1358,7 @@ fun GlassomSheet(
                             frostLevel = GlassomTokens.Optics.LAYER2_FROST_STRENGTH,
                         )
                         .clip(RoundedCornerShape(radius))
-                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                        .padding(horizontal = 20.dp, vertical = if (isImeVisible) 14.dp else 18.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
