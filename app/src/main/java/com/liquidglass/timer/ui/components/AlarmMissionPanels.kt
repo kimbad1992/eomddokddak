@@ -21,6 +21,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -524,15 +525,21 @@ fun MathMissionPanel(
             listOf("7", "8", "9"),
             listOf("DEL", "0", "OK")
         )
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        // Keypad inside GlassomCard so LocalGlassomLayerDepth > 0 and Default
+        // keys take the optical glassomPane path (Layer 2 nested frost).
+        GlassomCard(
+            compact = true,
+            contentPadding = PaddingValues(12.dp)
         ) {
-            rows.forEach { row ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                rows.forEach { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                     row.forEach { key ->
                         val isOk = key == "OK"
                         val isDel = key == "DEL"
@@ -574,6 +581,7 @@ fun MathMissionPanel(
                     }
                 }
             }
+        }
         }
     }
 }

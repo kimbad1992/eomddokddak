@@ -13,15 +13,16 @@ import org.junit.Test
 class GlassReadabilityMathTest {
 
     @Test
-    fun canonicalGlassomTokensV350Synced() {
-        assertEquals("3.5.0", GlassomTokens.VERSION)
+    fun canonicalGlassomTokensV351Synced() {
+        assertEquals("3.5.1", GlassomTokens.VERSION)
         assertEquals(50, GlassomTokens.Optics.DEFAULT_OPACITY)
         assertEquals(22, GlassomTokens.Optics.APP_OPACITY)
         assertEquals(2.35f, GlassomTokens.Optics.SOFT_BLUR_DP, 0.001f)
         assertEquals(9.5f, GlassomTokens.Optics.FROSTED_BLUR_DP, 0.001f)
         assertEquals(5.2f, GlassomTokens.Optics.LIGHT_BLUR_DP, 0.001f)
         assertEquals(22, GlassomTokens.Optics.LAYER2_OPACITY_BOOST)
-        assertEquals(14, GlassomTokens.Optics.LAYER2_NESTED_BOOST)
+        assertEquals(10, GlassomTokens.Optics.LAYER2_NESTED_BOOST)
+        assertEquals(0.5f, GlassomTokens.Optics.LAYER2_NESTED_FROST, 0.001f)
         assertEquals(6.2f, GlassomTokens.Optics.SLIDER_TRACK_DP, 0.001f)
         assertEquals(60f, GlassomTokens.Optics.SWITCH_CAPSULE_W_DP, 0.001f)
         assertEquals(31f, GlassomTokens.Optics.SWITCH_CAPSULE_H_DP, 0.001f)
