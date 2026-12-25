@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -33,6 +34,10 @@ import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -123,6 +128,9 @@ fun MainAppShell(
     onToggleAlarm: (Long, Boolean) -> Unit,
     onToggleAlarmGroup: (Long, Boolean) -> Unit,
     onDeleteAlarm: (Long) -> Unit,
+    lastDeletedAlarm: AlarmItem? = null,
+    onRestoreDeletedAlarm: () -> Unit = {},
+    onDismissDeletedAlarm: () -> Unit = {},
     onCancelAlarmSnooze: (Long) -> Unit,
     onTestRingAlarm: (AlarmItem) -> Unit,
     onToggleAlarmPreview: (AlarmPreviewConfig) -> Unit,
@@ -428,6 +436,30 @@ fun MainAppShell(
                 }
             )
         }
+
+        // Undo-delete snackbar: deleting an alarm keeps it restorable for 6s.
+        val undoSnackbarHostState = remember { SnackbarHostState() }
+        LaunchedEffect(lastDeletedAlarm) {
+            val deleted = lastDeletedAlarm ?: return@LaunchedEffect
+            val result = undoSnackbarHostState.showSnackbar(
+                message = "알람이 삭제되었습니다",
+                actionLabel = "되돌리기",
+                duration = SnackbarDuration.Long
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                onRestoreDeletedAlarm()
+            } else {
+                onDismissDeletedAlarm()
+            }
+        }
+        SnackbarHost(
+            hostState = undoSnackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        )
 
         // ---- Translucent GlassomSheet Overlays (all inside GlassomBackdrop for real Role.DOCK refraction) ----
 

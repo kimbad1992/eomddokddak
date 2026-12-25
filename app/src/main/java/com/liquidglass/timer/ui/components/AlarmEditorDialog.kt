@@ -16,6 +16,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -272,6 +275,15 @@ fun AlarmEditorSheet(
             )
         }
     ) {
+        // Cap the scrollable content so the sheet stays theme-window sized;
+        // the fixed bottom action bar overlay adds its own height.
+        Box(modifier = Modifier.heightIn(max = 520.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
                     // 1. Borderless Hour : Minute Wheel + Tap-to-Type Input
                     LiquidHourMinutePicker(
                         hour = hour,
@@ -954,8 +966,9 @@ fun AlarmEditorSheet(
 
         SheetDivider()
 
-        // 8. Fixed bottom action bar lives in the overlay below (always tappable).
-        Spacer(modifier = Modifier.height(104.dp))
+                Spacer(modifier = Modifier.height(104.dp))
+            }
+        }
         }
         // Fixed bottom action bar: stays at the screen bottom while the sheet
         // content scrolls, so Test / Save are always tappable.
@@ -972,7 +985,7 @@ fun AlarmEditorSheet(
                     .navigationBarsPadding()
                     .padding(bottom = 20.dp)
             ) {
-                ScrollEdgeFade(height = 40.dp, atTop = true)
+                ScrollEdgeFade(height = 56.dp, atTop = false)
                 Spacer(modifier = Modifier.height(10.dp))
                 GlassomCard(
                     compact = true,

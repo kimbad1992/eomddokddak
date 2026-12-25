@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
             val activeRinging by alarmViewModel.activeRinging.collectAsStateWithLifecycle()
             val alarmBanner by alarmViewModel.statusBanner.collectAsStateWithLifecycle()
             val isAlarmPreviewing by alarmViewModel.isPreviewing.collectAsStateWithLifecycle()
+            val lastDeletedAlarm by alarmViewModel.lastDeleted.collectAsStateWithLifecycle()
             val updateState by updateViewModel.uiState.collectAsStateWithLifecycle()
 
             var permissionStatus by remember {
@@ -142,6 +143,9 @@ class MainActivity : ComponentActivity() {
                     onToggleAlarm = alarmViewModel::toggleAlarm,
                     onToggleAlarmGroup = alarmViewModel::setGroupEnabled,
                     onDeleteAlarm = alarmViewModel::deleteAlarm,
+                    lastDeletedAlarm = lastDeletedAlarm,
+                    onRestoreDeletedAlarm = alarmViewModel::restoreDeleted,
+                    onDismissDeletedAlarm = alarmViewModel::dismissDeleted,
                     onCancelAlarmSnooze = alarmViewModel::cancelSnooze,
                     onTestRingAlarm = alarmViewModel::testRingAlarm,
                     onToggleAlarmPreview = alarmViewModel::toggleEditorPreview,

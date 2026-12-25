@@ -34,6 +34,9 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
+    private val _lastDeleted = MutableStateFlow<AlarmItem?>(null)
+    val lastDeleted: StateFlow<AlarmItem?> = _lastDeleted.asStateFlow()
+
     init {
         AlarmRepository.initialize(appContext)
         TimerRepository.initialize(appContext)
@@ -150,11 +153,27 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteAlarm(alarmId: Long) {
+        _lastDeleted.value = AlarmRepository.alarms.value.firstOrNull { it.id == alarmId }
         AlarmScheduler.cancelAllForAlarm(appContext, alarmId)
         cancelSnoozeNotification(alarmId)
         AlarmRepository.delete(alarmId)
         pruneUnusedMediaAsync()
         showBanner("알람이 삭제되었습니다")
+    }
+
+    /** Restores the most recently deleted alarm (undo), rescheduling it if enabled. */
+    fun restoreDeleted() {
+        val deleted = _lastDeleted.value ?: return
+        _lastDeleted.value = null
+        AlarmRepository.upsert(deleted)
+        if (deleted.enabled) {
+            AlarmScheduler.schedulePrimary(appContext, deleted)
+        }
+        showBanner("알람이 복원되었습니다")
+    }
+
+    fun dismissDeleted() {
+        _lastDeleted.value = null
     }
 
     fun testRingAlarm(alarm: AlarmItem) {

@@ -5,6 +5,9 @@ import android.net.Uri
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -80,6 +83,13 @@ fun AppSettingsAndUpdateSheet(
             )
         }
     ) {
+        Box(modifier = Modifier.heightIn(max = 520.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
         // Section 1: Alarm, Background Wake & Camera Permissions
         Text(
             text = "알람 · 백그라운드 · 기상 촬영 권한",
@@ -310,6 +320,8 @@ fun AppSettingsAndUpdateSheet(
                     )
                 }
             )
+        }
+            }
         }
     }
 }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -281,8 +282,8 @@ fun AlarmScreen(
                     }
                 }
             }
-            ScrollEdgeFade(modifier = Modifier.align(Alignment.TopCenter), atTop = true)
-            ScrollEdgeFade(modifier = Modifier.align(Alignment.BottomCenter), atTop = false)
+            ScrollEdgeFade(modifier = Modifier.align(Alignment.TopCenter).offset(y = (-16).dp), atTop = true)
+            ScrollEdgeFade(modifier = Modifier.align(Alignment.BottomCenter).offset(y = 16.dp), atTop = false)
             }
         }
 
