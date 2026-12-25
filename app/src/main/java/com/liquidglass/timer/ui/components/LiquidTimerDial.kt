@@ -4,7 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,11 +26,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.liquidglass.timer.model.TimerStatus
 import com.liquidglass.timer.model.formatMillisToClock
+import com.liquidglass.timer.ui.theme.ClockDigits
 import dev.glassomui.GlassOptics
 import dev.glassomui.GlassomBadge
 import dev.glassomui.GlassomBadgeTone
@@ -45,7 +46,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Circular Liquid Glass countdown dial built with GlassomUI 3.4.0 optical disk pane
+ * Circular Liquid Glass countdown dial built with GlassomUI optical disk pane
  * (`Role.PANE`, full-aperture spherical dome) and solid `palette.progress` / `palette.danger` arc.
  */
 @Composable
@@ -73,13 +74,17 @@ fun LiquidTimerDial(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .size(292.dp)
             .glassomPane(radiusDp = GlassomTokens.RadiusDp.PILL.dp, role = GlassOptics.Role.PANE)
             .clip(CircleShape),
         contentAlignment = Alignment.Center
     ) {
+        // Keep the full clock inside the progress ring, including at large font scales.
+        val innerWidth = (minOf(maxWidth, maxHeight) - 72.dp).coerceAtLeast(1.dp)
+        val density = LocalDensity.current
+        val shortSize = with(density) { minOf(52f, (innerWidth / 2.4f).toSp().value).sp }
         Canvas(modifier = Modifier.fillMaxSize()) {
             val strokeWidth = 12.dp.toPx()
             val inset = strokeWidth / 2f + 16.dp.toPx()
@@ -171,17 +176,17 @@ fun LiquidTimerDial(
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = "00:00",
-                    style = MaterialTheme.typography.displayLarge.copy(
-                        fontSize = 50.sp,
-                        fontWeight = FontWeight.Light
-                    ),
+                    style = ClockDigits.copy(fontSize = shortSize),
+                    maxLines = 1,
                     color = palette.ink
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 GlassomBadge(text = "타이머 완료!", tone = GlassomBadgeTone.Danger)
             } else {
                 val clockText = formatMillisToClock(remainingMillis)
-                val fontSize = if (clockText.length > 5) 40.sp else 52.sp
+                val fontSize = if (clockText.length > 5) {
+                    with(density) { minOf(40f, (innerWidth / 3.8f).toSp().value).sp }
+                } else shortSize
 
                 Text(
                     text = if (status == TimerStatus.PAUSED) "일시정지" else "남은 시간",
@@ -191,10 +196,8 @@ fun LiquidTimerDial(
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = clockText,
-                    style = MaterialTheme.typography.displayLarge.copy(
-                        fontSize = fontSize,
-                        fontWeight = FontWeight.Light
-                    ),
+                    style = ClockDigits.copy(fontSize = fontSize),
+                    maxLines = 1,
                     color = palette.ink
                 )
                 Spacer(modifier = Modifier.height(10.dp))

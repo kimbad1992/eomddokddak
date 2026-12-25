@@ -18,7 +18,7 @@ import dev.glassomui.GlassomScene
 import dev.glassomui.GlassomTokens
 
 /**
- * Maps each user-selectable palette strictly to official GlassomUI 3.4.0 primitives:
+ * Maps each user-selectable palette to GlassomUI 4.0.0 primitives:
  * `darkTheme`, `GlassomScene.Preset`, `reduceTransparency`, and allowed `GlassomBrandSlots`.
  */
 @Immutable
@@ -26,21 +26,19 @@ data class GlassomThemeSpec(
     val darkTheme: Boolean,
     val preset: GlassomScene.Preset,
     val brand: GlassomBrandSlots,
-    val reduceTransparency: Boolean
+    val reduceTransparency: Boolean = false
 )
 
 fun LiquidThemePalette.toGlassomThemeSpec(): GlassomThemeSpec = when (this) {
     LiquidThemePalette.CRYSTAL_LIGHT -> GlassomThemeSpec(
         darkTheme = false,
         preset = GlassomScene.Preset.CRYSTAL,
-        brand = GlassomBrandSlots(),
-        reduceTransparency = false
+        brand = GlassomBrandSlots()
     )
     LiquidThemePalette.CRYSTAL_DARK -> GlassomThemeSpec(
         darkTheme = true,
         preset = GlassomScene.Preset.AZURE,
-        brand = GlassomBrandSlots(),
-        reduceTransparency = false
+        brand = GlassomBrandSlots()
     )
     LiquidThemePalette.AURORA_CYAN -> GlassomThemeSpec(
         darkTheme = true,
@@ -48,8 +46,7 @@ fun LiquidThemePalette.toGlassomThemeSpec(): GlassomThemeSpec = when (this) {
         brand = GlassomBrandSlots(
             accentDark = Color(0xFF9DFCEB),
             progressDark = Color(0xFF38F9D7)
-        ),
-        reduceTransparency = false
+        )
     )
     LiquidThemePalette.HYPER_SUNSET -> GlassomThemeSpec(
         darkTheme = true,
@@ -57,8 +54,7 @@ fun LiquidThemePalette.toGlassomThemeSpec(): GlassomThemeSpec = when (this) {
         brand = GlassomBrandSlots(
             accentDark = Color(0xFFFFD0BD),
             progressDark = Color(0xFFFF8256)
-        ),
-        reduceTransparency = false
+        )
     )
     LiquidThemePalette.EMERALD_MINT -> GlassomThemeSpec(
         darkTheme = true,
@@ -66,8 +62,7 @@ fun LiquidThemePalette.toGlassomThemeSpec(): GlassomThemeSpec = when (this) {
         brand = GlassomBrandSlots(
             accentDark = Color(0xFFA7FCE0),
             progressDark = Color(0xFF34F5A6)
-        ),
-        reduceTransparency = false
+        )
     )
     LiquidThemePalette.SAKURA_ROSE -> GlassomThemeSpec(
         darkTheme = true,
@@ -75,8 +70,7 @@ fun LiquidThemePalette.toGlassomThemeSpec(): GlassomThemeSpec = when (this) {
         brand = GlassomBrandSlots(
             accentDark = Color(0xFFFFCBE8),
             progressDark = Color(0xFFFF79C6)
-        ),
-        reduceTransparency = false
+        )
     )
     LiquidThemePalette.SAPPHIRE_ICE -> GlassomThemeSpec(
         darkTheme = true,
@@ -84,8 +78,7 @@ fun LiquidThemePalette.toGlassomThemeSpec(): GlassomThemeSpec = when (this) {
         brand = GlassomBrandSlots(
             accentDark = Color(0xFFC4E0FF),
             progressDark = Color(0xFF6CB2FF)
-        ),
-        reduceTransparency = false
+        )
     )
     LiquidThemePalette.MINIMAL_DARK -> GlassomThemeSpec(
         darkTheme = true,
@@ -93,8 +86,7 @@ fun LiquidThemePalette.toGlassomThemeSpec(): GlassomThemeSpec = when (this) {
         brand = GlassomBrandSlots(
             accentDark = Color(GlassomTokens.Dark.INK),
             progressDark = Color(GlassomTokens.Dark.MUTED)
-        ),
-        reduceTransparency = true
+        )
     )
     LiquidThemePalette.MINIMAL_LIGHT -> GlassomThemeSpec(
         darkTheme = false,
@@ -102,8 +94,7 @@ fun LiquidThemePalette.toGlassomThemeSpec(): GlassomThemeSpec = when (this) {
         brand = GlassomBrandSlots(
             accentLight = Color(GlassomTokens.Light.INK),
             progressLight = Color(GlassomTokens.Light.INK)
-        ),
-        reduceTransparency = true
+        )
     )
 }
 
@@ -125,7 +116,7 @@ private val GlassomAppTypography = Typography(
     ),
     titleMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 16.sp,
         lineHeight = 22.sp
     ),

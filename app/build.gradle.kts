@@ -25,8 +25,8 @@ android {
         applicationId = "com.liquidglass.timer"
         minSdk = 31
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.4.1"
+        versionCode = 8
+        versionName = "1.4.2"
 
         vectorDrawables {
             useSupportLibrary = true

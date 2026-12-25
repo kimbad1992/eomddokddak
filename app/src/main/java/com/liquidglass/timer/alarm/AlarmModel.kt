@@ -309,25 +309,34 @@ object AlarmScheduleCalculator {
             cleaned == AlarmItem.EVERY_DAY -> "매일"
             cleaned == AlarmItem.WEEKDAYS -> "평일"
             cleaned == AlarmItem.WEEKEND -> "주말"
+            cleaned.size == 1 -> "${dayShortLabel(cleaned.single())}요일"
             else -> cleaned.sorted().joinToString(", ") { dayShortLabel(it) }
         }
     }
 
-    fun formatRemainingUntil(triggerMillis: Long, nowMillis: Long = System.currentTimeMillis()): String {
+    fun formatRemainingUntil(triggerMillis: Long, nowMillis: Long = System.currentTimeMillis()): String =
+        "${remainingTimeLabel(triggerMillis, nowMillis)} 울림"
+
+    fun remainingTimeLabel(triggerMillis: Long, nowMillis: Long, splitMinutes: Boolean = false): String {
         val diffMillis = (triggerMillis - nowMillis).coerceAtLeast(0L)
         val totalMinutes = (diffMillis + 59_999L) / 60_000L
-        if (totalMinutes <= 1L) return "잠시 후 울림"
+        if (totalMinutes <= 1L) return "잠시 후"
 
         val days = totalMinutes / (24 * 60)
         val hours = (totalMinutes % (24 * 60)) / 60
         val minutes = totalMinutes % 60
 
-        return buildString {
-            if (days > 0) append("${days}일 ")
-            if (hours > 0) append("${hours}시간 ")
-            if (minutes > 0) append("${minutes}분 ")
-            append("후 울림")
-        }.trim()
+        val parts = buildList {
+            if (days > 0) add("${days}일")
+            if (hours > 0) add("${hours}시간")
+            if (minutes > 0) add("${minutes}분")
+        }
+        val duration = if (splitMinutes && parts.size > 1) {
+            parts.dropLast(1).joinToString(" ") + "\n" + parts.last()
+        } else {
+            parts.joinToString(" ")
+        }
+        return "$duration 후"
     }
 
     fun formatClockFromEpoch(

@@ -19,6 +19,7 @@ class AlarmPermissionStatusTest {
         assertEquals(3, status.coreAlarmGrantedCount)
         assertEquals(3, status.coreAlarmTotalCount)
         assertTrue(status.allCoreAlarmPermissionsGranted)
+        assertTrue(status.missingAlarmPermissions.isEmpty())
     }
 
     @Test
@@ -32,6 +33,7 @@ class AlarmPermissionStatusTest {
         )
         assertEquals(1, status.coreAlarmGrantedCount)
         assertFalse(status.allCoreAlarmPermissionsGranted)
+        assertEquals(listOf("다른 앱 위에 표시", "배터리 최적화 제외"), status.missingAlarmPermissions)
     }
 
     @Test
@@ -46,8 +48,10 @@ class AlarmPermissionStatusTest {
             notificationsEnabled = true
         )
         assertFalse(revokedExact.allCoreAlarmPermissionsGranted)
+        assertEquals(listOf("정확한 알람 예약"), revokedExact.missingAlarmPermissions)
 
         val blockedNotif = revokedExact.copy(exactAlarmGranted = true, notificationsEnabled = false)
         assertFalse(blockedNotif.allCoreAlarmPermissionsGranted)
+        assertEquals(listOf("알림 표시"), blockedNotif.missingAlarmPermissions)
     }
 }

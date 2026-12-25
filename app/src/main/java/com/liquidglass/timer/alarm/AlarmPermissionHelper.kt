@@ -30,6 +30,15 @@ data class AlarmPermissionStatus(
 
     val coreAlarmTotalCount: Int = 3
 
+    val missingAlarmPermissions: List<String>
+        get() = buildList {
+            if (!exactAlarmGranted) add("정확한 알람 예약")
+            if (!notificationsEnabled) add("알림 표시")
+            if (!fullScreenIntentGranted) add("잠금화면 알람")
+            if (!overlayGranted) add("다른 앱 위에 표시")
+            if (!batteryOptimizationIgnored) add("배터리 최적화 제외")
+        }
+
     val allCoreAlarmPermissionsGranted: Boolean
         get() = coreAlarmGrantedCount == coreAlarmTotalCount && exactAlarmGranted && notificationsEnabled
 }

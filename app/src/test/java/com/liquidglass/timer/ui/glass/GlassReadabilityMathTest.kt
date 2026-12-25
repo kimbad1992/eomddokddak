@@ -47,8 +47,22 @@ class GlassReadabilityMathTest {
 
         val minDark = LiquidThemePalette.MINIMAL_DARK.toGlassomThemeSpec()
         assertTrue(minDark.darkTheme)
-        assertTrue(minDark.reduceTransparency)
+        assertFalse(minDark.reduceTransparency)
         assertEquals(GlassomScene.Preset.GRAPHITE, minDark.preset)
+
+        val minLight = LiquidThemePalette.MINIMAL_LIGHT.toGlassomThemeSpec()
+        assertFalse(minLight.darkTheme)
+        assertFalse(minLight.reduceTransparency)
+        assertEquals(GlassomScene.Preset.GRAPHITE, minLight.preset)
+    }
+
+    @Test
+    fun allPalettesPermitPrismAndDewOptics() {
+        LiquidThemePalette.entries.forEach { theme ->
+            val spec = theme.toGlassomThemeSpec()
+            assertFalse(theme.displayName, spec.reduceTransparency)
+            assertEquals(!theme.isLight, spec.darkTheme)
+        }
     }
 
     @Test

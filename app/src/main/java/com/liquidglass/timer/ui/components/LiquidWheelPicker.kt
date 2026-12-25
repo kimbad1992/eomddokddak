@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,7 +35,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -51,6 +51,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextRange
@@ -59,10 +60,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.glassomui.GlassomBadge
-import dev.glassomui.GlassomBadgeTone
+import com.liquidglass.timer.ui.theme.ClockDigits
 import dev.glassomui.GlassomButton
 import dev.glassomui.GlassomButtonVariant
 import dev.glassomui.GlassomCard
@@ -71,6 +73,51 @@ import dev.glassomui.LocalGlassomPalette
 import dev.glassomui.glassomPane
 import java.util.Locale
 import kotlin.math.abs
+
+private val WheelItemHeight = 54.dp
+private val InputHeight = 60.dp
+
+// Match LazyColumn's per-item rounding on fractional screen densities.
+private val wheelHeight: Dp
+    @Composable get() = with(LocalDensity.current) { (WheelItemHeight.roundToPx() * 3).toDp() }
+
+@Composable
+private fun TimeSeparator(height: Dp = wheelHeight, padding: Dp = 0.dp, size: TextUnit = 30.sp) {
+    val style = MaterialTheme.typography.headlineMedium.copy(fontSize = size, fontWeight = FontWeight.Light)
+    Box(Modifier.height(height).padding(horizontal = padding), contentAlignment = Alignment.Center) {
+        Text(
+            text = ":",
+            style = style,
+            color = LocalGlassomPalette.current.muted,
+            modifier = Modifier.centerInk(rememberInkCenter(style, ":"))
+        )
+    }
+}
+
+@Composable
+private fun TimeWheelRow(onTap: () -> Unit, content: @Composable RowScope.() -> Unit) {
+    // Anchor the pane and separators to the wheels, independent of label height.
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = WheelItemHeight)
+                .height(WheelItemHeight)
+                .clip(RoundedCornerShape(GlassomTokens.RadiusDp.CONTROL.dp))
+                .glassomPane(radiusDp = GlassomTokens.RadiusDp.CONTROL.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onTap
+                )
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Bottom,
+            content = content
+        )
+    }
+}
 
 /**
  * Pure Kotlin helper for inline numeric time field sanitization and clamping.
@@ -88,7 +135,7 @@ object TimeInputParser {
 }
 
 /**
- * Three-column GlassomUI 3.4.0 drum wheel picker (Hours / Minutes / Seconds) wrapped in a
+ * Three-column GlassomUI drum wheel picker (Hours / Minutes / Seconds) wrapped in a
  * single-level [GlassomCard] with tap-to-type inline numeric keyboard input.
  */
 @Composable
@@ -196,75 +243,37 @@ fun LiquidDurationPicker(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 24.dp)
-                                .height(54.dp)
-                                .clip(RoundedCornerShape(GlassomTokens.RadiusDp.CONTROL.dp))
-                                .glassomPane(radiusDp = GlassomTokens.RadiusDp.CONTROL.dp)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null
-                                ) { enterKeyboardMode(1) }
+                    TimeWheelRow(onTap = { enterKeyboardMode(1) }) {
+                        CircularWheelColumn(
+                            label = "시간",
+                            range = 0..23,
+                            value = hours,
+                            onValueChange = onHoursChange,
+                            onSelectedTap = { enterKeyboardMode(0) },
+                            modifier = Modifier.weight(1f)
                         )
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CircularWheelColumn(
-                                label = "시간",
-                                range = 0..23,
-                                value = hours,
-                                onValueChange = onHoursChange,
-                                onSelectedTap = { enterKeyboardMode(0) },
-                                modifier = Modifier.weight(1f)
-                            )
+                        TimeSeparator()
 
-                            Text(
-                                text = ":",
-                                style = MaterialTheme.typography.headlineMedium.copy(
-                                    fontSize = 30.sp,
-                                    fontWeight = FontWeight.Light
-                                ),
-                                color = palette.muted,
-                                modifier = Modifier.padding(top = 24.dp)
-                            )
+                        CircularWheelColumn(
+                            label = "분",
+                            range = 0..59,
+                            value = minutes,
+                            onValueChange = onMinutesChange,
+                            onSelectedTap = { enterKeyboardMode(1) },
+                            modifier = Modifier.weight(1f)
+                        )
 
-                            CircularWheelColumn(
-                                label = "분",
-                                range = 0..59,
-                                value = minutes,
-                                onValueChange = onMinutesChange,
-                                onSelectedTap = { enterKeyboardMode(1) },
-                                modifier = Modifier.weight(1f)
-                            )
+                        TimeSeparator()
 
-                            Text(
-                                text = ":",
-                                style = MaterialTheme.typography.headlineMedium.copy(
-                                    fontSize = 30.sp,
-                                    fontWeight = FontWeight.Light
-                                ),
-                                color = palette.muted,
-                                modifier = Modifier.padding(top = 24.dp)
-                            )
-
-                            CircularWheelColumn(
-                                label = "초",
-                                range = 0..59,
-                                value = seconds,
-                                onValueChange = onSecondsChange,
-                                onSelectedTap = { enterKeyboardMode(2) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                        CircularWheelColumn(
+                            label = "초",
+                            range = 0..59,
+                            value = seconds,
+                            onValueChange = onSecondsChange,
+                            onSelectedTap = { enterKeyboardMode(2) },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
@@ -324,7 +333,7 @@ fun LiquidDurationPicker(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.Bottom
                     ) {
                         InlineNumericTimeBox(
                             label = "시간",
@@ -337,7 +346,6 @@ fun LiquidDurationPicker(
                                     hourField = next
                                     return@InlineNumericTimeBox
                                 }
-                                val prevLen = hourField.text.length
                                 val sanitized = TimeInputParser.sanitizeDigits(next.text)
                                 val parsed = TimeInputParser.parseClamped(sanitized, 23)
                                 val display = if (parsed != null && sanitized.toIntOrNull() != parsed) {
@@ -347,21 +355,12 @@ fun LiquidDurationPicker(
                                 }
                                 hourField = next.copy(text = display, selection = TextRange(display.length))
                                 if (parsed != null) onHoursChange(parsed)
-                                if (prevLen < 2 && display.length == 2) minuteFocus.requestFocus()
                             },
                             onImeAction = { minuteFocus.requestFocus() },
                             modifier = Modifier.weight(1f)
                         )
 
-                        Text(
-                            text = ":",
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontSize = 30.sp,
-                                fontWeight = FontWeight.Light
-                            ),
-                            color = palette.muted,
-                            modifier = Modifier.padding(top = 22.dp, start = 4.dp, end = 4.dp)
-                        )
+                        TimeSeparator(InputHeight, padding = 4.dp)
 
                         InlineNumericTimeBox(
                             label = "분",
@@ -374,7 +373,6 @@ fun LiquidDurationPicker(
                                     minuteField = next
                                     return@InlineNumericTimeBox
                                 }
-                                val prevLen = minuteField.text.length
                                 val sanitized = TimeInputParser.sanitizeDigits(next.text)
                                 val parsed = TimeInputParser.parseClamped(sanitized, 59)
                                 val display = if (parsed != null && sanitized.toIntOrNull() != parsed) {
@@ -384,21 +382,12 @@ fun LiquidDurationPicker(
                                 }
                                 minuteField = next.copy(text = display, selection = TextRange(display.length))
                                 if (parsed != null) onMinutesChange(parsed)
-                                if (prevLen < 2 && display.length == 2) secondFocus.requestFocus()
                             },
                             onImeAction = { secondFocus.requestFocus() },
                             modifier = Modifier.weight(1f)
                         )
 
-                        Text(
-                            text = ":",
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontSize = 30.sp,
-                                fontWeight = FontWeight.Light
-                            ),
-                            color = palette.muted,
-                            modifier = Modifier.padding(top = 22.dp, start = 4.dp, end = 4.dp)
-                        )
+                        TimeSeparator(InputHeight, padding = 4.dp)
 
                         InlineNumericTimeBox(
                             label = "초",
@@ -438,9 +427,7 @@ fun LiquidDurationPicker(
 }
 
 /**
- * Two-column borderless drum wheel picker (Hour 0..23 : Minute 0..59) placed directly inside
- * [GlassomSheet] (1-level sheet architecture: zero nested card outlines, subtle `palette.tonal`
- * selection highlight, and tap-to-type inline numeric keyboard input).
+ * Inline 24-hour picker. The alarm editor keeps the 12-hour preview visible above it.
  */
 @Composable
 fun LiquidHourMinutePicker(
@@ -448,26 +435,20 @@ fun LiquidHourMinutePicker(
     minute: Int,
     onHourChange: (Int) -> Unit,
     onMinuteChange: (Int) -> Unit,
-    onKeyboardModeChange: (Boolean) -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    startWithKeyboard: Boolean = false,
+    onDone: () -> Unit
 ) {
     val palette = LocalGlassomPalette.current
     val view = LocalView.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    var isKeyboardMode by remember { mutableStateOf(false) }
+    var isKeyboardMode by remember { mutableStateOf(startWithKeyboard) }
     var focusTarget by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(isKeyboardMode) {
-        onKeyboardModeChange(isKeyboardMode)
-    }
-
-    DisposableEffect(Unit) {
-        onDispose { onKeyboardModeChange(false) }
-    }
-
     var hourField by remember {
-        mutableStateOf(TextFieldValue(TimeInputParser.formatTwoDigits(hour), TextRange(2)))
+        val selection = if (startWithKeyboard) TextRange(0, 2) else TextRange(2)
+        mutableStateOf(TextFieldValue(TimeInputParser.formatTwoDigits(hour), selection))
     }
     var minuteField by remember {
         mutableStateOf(TextFieldValue(TimeInputParser.formatTwoDigits(minute), TextRange(2)))
@@ -508,8 +489,8 @@ fun LiquidHourMinutePicker(
         TimeInputParser.parseClamped(hourField.text, 23)?.let(onHourChange)
         TimeInputParser.parseClamped(minuteField.text, 59)?.let(onMinuteChange)
         keyboardController?.hide()
-        isKeyboardMode = false
         view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        onDone()
     }
 
     AnimatedContent(
@@ -523,62 +504,32 @@ fun LiquidHourMinutePicker(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 24.dp)
-                            .height(54.dp)
-                            .clip(RoundedCornerShape(GlassomTokens.RadiusDp.CONTROL.dp))
-                            .glassomPane(radiusDp = GlassomTokens.RadiusDp.CONTROL.dp)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { enterKeyboardMode(0) }
+                TimeWheelRow(onTap = { enterKeyboardMode(0) }) {
+                    CircularWheelColumn(
+                        label = "시",
+                        range = 0..23,
+                        value = hour,
+                        onValueChange = onHourChange,
+                        onSelectedTap = { enterKeyboardMode(0) },
+                        modifier = Modifier.weight(1f)
                     )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CircularWheelColumn(
-                            label = "시",
-                            range = 0..23,
-                            value = hour,
-                            onValueChange = onHourChange,
-                            onSelectedTap = { enterKeyboardMode(0) },
-                            modifier = Modifier.weight(1f)
-                        )
+                    TimeSeparator()
 
-                        Text(
-                            text = ":",
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontSize = 30.sp,
-                                fontWeight = FontWeight.Light
-                            ),
-                            color = palette.muted,
-                            modifier = Modifier.padding(top = 24.dp)
-                        )
-
-                        CircularWheelColumn(
-                            label = "분",
-                            range = 0..59,
-                            value = minute,
-                            onValueChange = onMinuteChange,
-                            onSelectedTap = { enterKeyboardMode(1) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                    CircularWheelColumn(
+                        label = "분",
+                        range = 0..59,
+                        value = minute,
+                        onValueChange = onMinuteChange,
+                        onSelectedTap = { enterKeyboardMode(1) },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
 
                 GlassomButton(
-                    text = "시각 탭해 직접 입력",
+                    text = "숫자 직접 입력",
                     onClick = { enterKeyboardMode(0) },
                     variant = GlassomButtonVariant.Ghost,
                     leadingIcon = {
@@ -591,7 +542,6 @@ fun LiquidHourMinutePicker(
                 )
             }
         } else {
-            val periodText = if (hour < 12) "오전" else "오후"
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -599,47 +549,8 @@ fun LiquidHourMinutePicker(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Keyboard,
-                            contentDescription = null,
-                            tint = palette.accent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "시각 입력",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = palette.ink
-                        )
-                        GlassomBadge(
-                            text = periodText,
-                            tone = GlassomBadgeTone.Accent
-                        )
-                    }
-                    GlassomButton(
-                        text = "완료",
-                        onClick = { commitAndCloseKeyboard() },
-                        variant = GlassomButtonVariant.Primary,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.Check,
-                                contentDescription = "입력 완료",
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.Bottom
                 ) {
                     InlineNumericTimeBox(
                         label = "시",
@@ -652,7 +563,6 @@ fun LiquidHourMinutePicker(
                                 hourField = next
                                 return@InlineNumericTimeBox
                             }
-                            val prevLen = hourField.text.length
                             val sanitized = TimeInputParser.sanitizeDigits(next.text)
                             val parsed = TimeInputParser.parseClamped(sanitized, 23)
                             val display = if (parsed != null && sanitized.toIntOrNull() != parsed) {
@@ -662,21 +572,12 @@ fun LiquidHourMinutePicker(
                             }
                             hourField = next.copy(text = display, selection = TextRange(display.length))
                             if (parsed != null) onHourChange(parsed)
-                            if (prevLen < 2 && display.length == 2) minuteFocus.requestFocus()
                         },
                         onImeAction = { minuteFocus.requestFocus() },
                         modifier = Modifier.weight(1f)
                     )
 
-                    Text(
-                        text = ":",
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontSize = 32.sp,
-                            fontWeight = FontWeight.Light
-                        ),
-                        color = palette.muted,
-                        modifier = Modifier.padding(top = 22.dp, start = 10.dp, end = 10.dp)
-                    )
+                    TimeSeparator(InputHeight, padding = 10.dp, size = 32.sp)
 
                     InlineNumericTimeBox(
                         label = "분",
@@ -728,6 +629,15 @@ private fun InlineNumericTimeBox(
     val palette = LocalGlassomPalette.current
     var isFocused by remember { mutableStateOf(false) }
     val boxShape = RoundedCornerShape(GlassomTokens.RadiusDp.CONTROL.dp)
+    var advance by remember { mutableStateOf(false) }
+    // Move focus after the second digit is committed. Otherwise the blur handler
+    // can still see the first digit and pad it over the completed value.
+    LaunchedEffect(advance) {
+        if (advance) {
+            advance = false
+            if (isFocused) onImeAction()
+        }
+    }
 
     Column(
         modifier = modifier,
@@ -743,7 +653,7 @@ private fun InlineNumericTimeBox(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(60.dp)
+                .height(InputHeight)
                 .clip(boxShape)
                 .glassomPane(
                     radiusDp = GlassomTokens.RadiusDp.CONTROL.dp,
@@ -752,17 +662,21 @@ private fun InlineNumericTimeBox(
                 ),
             contentAlignment = Alignment.Center
         ) {
+            val inputStyle = ClockDigits.copy(fontSize = 34.sp, textAlign = TextAlign.Center, color = palette.ink)
+            val inkCenter = rememberInkCenter(inputStyle)
             BasicTextField(
                 value = value,
-                onValueChange = onValueChange,
+                onValueChange = { next ->
+                    val enteringDigits = value.text.length < 2 || value.selection.length == value.text.length
+                    if (imeAction == ImeAction.Next && enteringDigits && next.text != value.text &&
+                        TimeInputParser.sanitizeDigits(next.text).length == 2
+                    ) {
+                        advance = true
+                    }
+                    onValueChange(next)
+                },
                 singleLine = true,
-                textStyle = MaterialTheme.typography.headlineMedium.copy(
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFeatureSettings = "tnum",
-                    textAlign = TextAlign.Center,
-                    color = palette.ink
-                ),
+                textStyle = inputStyle,
                 cursorBrush = SolidColor(palette.progress),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Number,
@@ -791,16 +705,15 @@ private fun InlineNumericTimeBox(
                     },
                 decorationBox = { innerTextField ->
                     Box(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().centerInk(inkCenter),
                         contentAlignment = Alignment.Center
                     ) {
                         if (value.text.isEmpty()) {
                             Text(
                                 text = "00",
-                                style = MaterialTheme.typography.headlineMedium.copy(
+                                style = ClockDigits.copy(
                                     fontSize = 34.sp,
-                                    fontWeight = FontWeight.Light,
-                                    fontFeatureSettings = "tnum",
+                                    fontWeight = FontWeight.Normal,
                                     textAlign = TextAlign.Center
                                 ),
                                 color = palette.muted.copy(alpha = 0.55f)
@@ -824,6 +737,10 @@ private fun CircularWheelColumn(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalGlassomPalette.current
+    val selectedStyle = ClockDigits.copy(fontSize = 38.sp)
+    val adjacentStyle = ClockDigits.copy(fontSize = 28.sp, fontWeight = FontWeight.Normal)
+    val selectedCenter = rememberInkCenter(selectedStyle)
+    val adjacentCenter = rememberInkCenter(adjacentStyle)
     val items = remember(range) { range.toList() }
     val itemCount = items.size
     val totalSlots = remember(itemCount) { itemCount * 400 }
@@ -831,7 +748,6 @@ private fun CircularWheelColumn(
         (totalSlots / 2) - ((totalSlots / 2) % itemCount)
     }
 
-    val itemHeight = 54.dp
     val initialSlot = remember(range) {
         middleBase + (value - range.first).coerceIn(0, itemCount - 1)
     }
@@ -899,14 +815,14 @@ private fun CircularWheelColumn(
 
         Box(
             modifier = Modifier
-                .height(itemHeight * 3)
+                .height(wheelHeight)
                 .width(78.dp),
             contentAlignment = Alignment.Center
         ) {
             LazyColumn(
                 state = listState,
                 flingBehavior = flingBehavior,
-                contentPadding = PaddingValues(vertical = itemHeight),
+                contentPadding = PaddingValues(vertical = WheelItemHeight),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxSize()
             ) {
@@ -918,7 +834,7 @@ private fun CircularWheelColumn(
 
                     Box(
                         modifier = Modifier
-                            .height(itemHeight)
+                            .height(WheelItemHeight)
                             .fillMaxWidth()
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
@@ -949,11 +865,9 @@ private fun CircularWheelColumn(
                     ) {
                         Text(
                             text = TimeInputParser.formatTwoDigits(itemValue),
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontSize = if (isSelected) 34.sp else 28.sp,
-                                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Light,
-                                fontFeatureSettings = "tnum"
-                            ),
+                            style = if (isSelected) selectedStyle else adjacentStyle,
+                            modifier = Modifier.centerInk(if (isSelected) selectedCenter else adjacentCenter),
+                            maxLines = 1,
                             color = if (isSelected) palette.ink else palette.muted
                         )
                     }

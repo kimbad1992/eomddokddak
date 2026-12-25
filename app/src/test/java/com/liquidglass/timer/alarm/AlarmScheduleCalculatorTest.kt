@@ -17,6 +17,31 @@ class AlarmScheduleCalculatorTest {
     private val seoul = ZoneId.of("Asia/Seoul")
 
     @Test
+    fun countdownKeepsTheMinuteAndSuffixTogether() {
+        for (minutes in listOf(7, 6)) {
+            val duration = (2 * 1440 + 9 * 60 + minutes) * 60_000L
+            assertEquals("2일 9시간 ${minutes}분 후", AlarmScheduleCalculator.remainingTimeLabel(duration, 0))
+            assertEquals("2일 9시간\n${minutes}분 후",
+                AlarmScheduleCalculator.remainingTimeLabel(duration, 0, splitMinutes = true))
+            assertEquals("2일 9시간 ${minutes}분 후 울림", AlarmScheduleCalculator.formatRemainingUntil(duration, 0))
+        }
+        val longest = (7 * 1440 - 1) * 60_000L
+        assertEquals("6일 23시간 59분 후", AlarmScheduleCalculator.remainingTimeLabel(longest, 0))
+        assertEquals("6일 23시간\n59분 후", AlarmScheduleCalculator.remainingTimeLabel(longest, 0, true))
+    }
+
+    @Test
+    fun countdownRoundsUpAndOmitsEmptyUnits() {
+        fun label(millis: Long) = AlarmScheduleCalculator.remainingTimeLabel(millis, 0, true)
+        assertEquals("잠시 후", label(-1))
+        assertEquals("잠시 후", label(60_000))
+        assertEquals("2분 후", label(60_001))
+        assertEquals("1시간 후", label(3_600_000))
+        assertEquals("1일 후", label(86_400_000))
+        assertEquals("1일\n1분 후", label(86_400_001))
+    }
+
+    @Test
     fun oneShotAlarm_inFutureToday_schedulesSameDay() {
         val now = ZonedDateTime.of(2026, 12, 24, 7, 0, 0, 0, seoul)
         val alarm = AlarmItem(id = 1L, hour = 7, minute = 30)
@@ -193,6 +218,7 @@ class AlarmScheduleCalculatorTest {
         assertEquals("매일", AlarmScheduleCalculator.formatRepeatSummary(AlarmItem.EVERY_DAY))
         assertEquals("평일", AlarmScheduleCalculator.formatRepeatSummary(AlarmItem.WEEKDAYS))
         assertEquals("주말", AlarmScheduleCalculator.formatRepeatSummary(AlarmItem.WEEKEND))
+        assertEquals("일요일", AlarmScheduleCalculator.formatRepeatSummary(setOf(7)))
         assertEquals("월, 수, 금", AlarmScheduleCalculator.formatRepeatSummary(setOf(5, 1, 3)))
 
         val alarm = AlarmItem(id = 1L, hour = 7, minute = 50, deadlineOffsetMinutes = 20)
