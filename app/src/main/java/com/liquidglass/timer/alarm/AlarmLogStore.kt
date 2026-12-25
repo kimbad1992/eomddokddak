@@ -31,6 +31,12 @@ class AlarmLogStore(context: Context) {
         return next
     }
 
+    fun loadLastReadLogId(): Long = prefs.getLong(KEY_LAST_READ_LOG_ID, 0L)
+
+    fun saveLastReadLogId(logId: Long) {
+        prefs.edit().putLong(KEY_LAST_READ_LOG_ID, logId).apply()
+    }
+
     fun photoFileFor(logId: Long): File {
         val dir = File(appContext.filesDir, PHOTO_DIR_NAME)
         if (!dir.exists()) dir.mkdirs()
@@ -62,6 +68,7 @@ class AlarmLogStore(context: Context) {
         private const val PREFS_NAME = "eomddokddak_alarm_logs_prefs"
         private const val KEY_LOGS = "alarm_logs_v1"
         private const val KEY_LAST_LOG_ID = "last_log_id"
+        private const val KEY_LAST_READ_LOG_ID = "last_read_log_id"
         private const val PHOTO_DIR_NAME = "alarm_logs"
         private const val MAX_STORED_LOGS = 100
     }

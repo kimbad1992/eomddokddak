@@ -97,4 +97,18 @@ class AlarmLogTest {
         assertFalse(legacyDecoded[0].missedByTimeout)
         assertTrue(legacyDecoded[0].isOnTime)
     }
+
+    @Test
+    fun unreadLogCount_clearsAfterMarkingReadAndCountsOnlyNewEntries() {
+        val logs = listOf(
+            AlarmLogEntry(100L, 1L, "기상", 1_000L, 2_000L, 0, 1L, AlarmMissionType.SLIDE),
+            AlarmLogEntry(200L, 1L, "출근", 3_000L, 4_000L, 0, 1L, AlarmMissionType.SLIDE),
+            AlarmLogEntry(300L, 2L, "회의", 5_000L, 6_000L, 0, 1L, AlarmMissionType.SLIDE)
+        )
+        assertEquals(3, AlarmLogCalculator.countUnread(logs, lastReadLogId = 0L))
+        assertEquals(2, AlarmLogCalculator.countUnread(logs, lastReadLogId = 100L))
+        assertEquals(1, AlarmLogCalculator.countUnread(logs, lastReadLogId = 200L))
+        assertEquals(0, AlarmLogCalculator.countUnread(logs, lastReadLogId = 300L))
+        assertEquals(0, AlarmLogCalculator.countUnread(emptyList(), lastReadLogId = 0L))
+    }
 }

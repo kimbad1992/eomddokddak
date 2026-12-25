@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.ZoneId
 
 class SemVerComparatorTest {
 
@@ -38,5 +39,14 @@ class SemVerComparatorTest {
         val parsed = SemVerComparator.parse("  v1.2.3-rc1  ")
         assertEquals(listOf(1, 2, 3), parsed.parts)
         assertTrue(parsed.isPreRelease)
+    }
+
+    @Test
+    fun formatReleaseDate_convertsIsoUtcToLocalDateAndHandlesInvalidInputs() {
+        val seoul = ZoneId.of("Asia/Seoul")
+        // 2026-12-25T15:48:30Z == 2026-12-26 00:48:30 KST
+        assertEquals("2026.12.26", AppUpdateManager.formatReleaseDate("2026-12-25T15:48:30Z", seoul))
+        assertEquals("", AppUpdateManager.formatReleaseDate("   ", seoul))
+        assertEquals("2026.12.25", AppUpdateManager.formatReleaseDate("2026-12-25", seoul))
     }
 }

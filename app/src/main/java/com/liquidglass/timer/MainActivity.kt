@@ -61,6 +61,7 @@ class MainActivity : ComponentActivity() {
             val wearableTestState by timerViewModel.wearableTestState.collectAsStateWithLifecycle()
             val alarms by alarmViewModel.alarms.collectAsStateWithLifecycle()
             val alarmLogs by alarmViewModel.alarmLogs.collectAsStateWithLifecycle()
+            val lastReadLogId by alarmViewModel.lastReadLogId.collectAsStateWithLifecycle()
             val activeRinging by alarmViewModel.activeRinging.collectAsStateWithLifecycle()
             val alarmBanner by alarmViewModel.statusBanner.collectAsStateWithLifecycle()
             val isAlarmPreviewing by alarmViewModel.isPreviewing.collectAsStateWithLifecycle()
@@ -168,6 +169,8 @@ class MainActivity : ComponentActivity() {
                     onAlarmLiveTouchStart = alarmViewModel::startLiveTouchHold,
                     onAlarmLiveTouchEnd = alarmViewModel::stopLiveTouchHold,
                     onAlarmPlayCustomPreview = alarmViewModel::playCustomTimingsPreview,
+                    lastReadLogId = lastReadLogId,
+                    onMarkAlarmLogsRead = alarmViewModel::markAllAlarmLogsRead,
                     onDeleteAlarmLog = alarmViewModel::deleteAlarmLog,
                     onClearAllAlarmLogs = alarmViewModel::clearAllAlarmLogs,
                     onRequestCameraPermission = {
@@ -175,7 +178,9 @@ class MainActivity : ComponentActivity() {
                     },
                     onToggleAutoUpdate = updateViewModel::setAutoCheckEnabled,
                     onCheckUpdateNow = { updateViewModel.checkForUpdate(manual = true) },
-                    onDownloadAndInstall = updateViewModel::startDownloadAndInstall,
+                    onLoadReleaseHistory = updateViewModel::loadReleaseHistory,
+                    onDownloadAndInstall = { updateViewModel.startDownloadAndInstall() },
+                    onDownloadRelease = { rel -> updateViewModel.startDownloadAndInstall(rel) },
                     onInstallDownloaded = updateViewModel::triggerInstallDownloadedApk,
                     onDismissAutoUpdatePrompt = updateViewModel::dismissAutoPrompt
                 )

@@ -88,6 +88,9 @@ object AlarmLogCalculator {
         val dow = dayNamesKr.getOrElse(zdt.dayOfWeek.value) { "" }
         return String.format(Locale.US, "%d월 %d일 (%s)", zdt.monthValue, zdt.dayOfMonth, dow)
     }
+
+    fun countUnread(logs: List<AlarmLogEntry>, lastReadLogId: Long): Int =
+        logs.count { it.id > lastReadLogId }
 }
 
 /**

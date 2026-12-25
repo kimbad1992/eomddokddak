@@ -103,7 +103,7 @@ private fun ThemeSample(theme: LiquidThemePalette, selected: Boolean) {
     val brush = remember(theme) {
         val base = when (theme) {
             LiquidThemePalette.CRYSTAL_LIGHT -> Color(0xFFE6DCFF)
-            LiquidThemePalette.CRYSTAL_DARK -> Color(0xFF103B8A)
+            LiquidThemePalette.CRYSTAL_DARK -> Color(0xFF1A2130)
             LiquidThemePalette.AURORA_CYAN -> Color(0xFF064E5E)
             LiquidThemePalette.HYPER_SUNSET -> Color(0xFF7C1D35)
             LiquidThemePalette.EMERALD_MINT -> Color(0xFF065F46)

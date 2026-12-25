@@ -37,8 +37,11 @@ fun LiquidThemePalette.toGlassomThemeSpec(): GlassomThemeSpec = when (this) {
     )
     LiquidThemePalette.CRYSTAL_DARK -> GlassomThemeSpec(
         darkTheme = true,
-        preset = GlassomScene.Preset.AZURE,
-        brand = GlassomBrandSlots()
+        preset = GlassomScene.Preset.GRAPHITE,
+        brand = GlassomBrandSlots(
+            accentDark = Color(0xFFD6E4F5),
+            progressDark = Color(0xFF94B4D8)
+        )
     )
     LiquidThemePalette.AURORA_CYAN -> GlassomThemeSpec(
         darkTheme = true,

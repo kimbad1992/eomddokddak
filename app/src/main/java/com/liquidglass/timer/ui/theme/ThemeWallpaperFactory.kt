@@ -25,9 +25,13 @@ object ThemeWallpaperFactory {
 
     fun createWallpaper(palette: LiquidThemePalette): Bitmap? {
         return when (palette) {
-            // Crystal Light and Dark Glass use official built-in GlassomScene.Preset.CRYSTAL / AZURE
-            LiquidThemePalette.CRYSTAL_LIGHT,
-            LiquidThemePalette.CRYSTAL_DARK -> null
+            // Crystal Light uses official built-in GlassomScene.Preset.CRYSTAL
+            LiquidThemePalette.CRYSTAL_LIGHT -> null
+
+            // Smoked obsidian & cool titanium-silver architectural refraction field
+            // (deep dark glass with crisp silver caustics — distinct from flat Mono Black
+            // and from saturated neon/sapphire palettes).
+            LiquidThemePalette.CRYSTAL_DARK -> buildDarkGlassField()
 
             LiquidThemePalette.AURORA_CYAN -> buildLightField(
                 baseColors = intArrayOf(
@@ -151,6 +155,94 @@ object ThemeWallpaperFactory {
         val centerColor: Int,
         val edgeColor: Int
     )
+
+    private fun buildDarkGlassField(): Bitmap {
+        val w = WALLPAPER_W
+        val h = WALLPAPER_H
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+
+        // Deep smoked obsidian slate base
+        val basePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+            shader = LinearGradient(
+                0f, 0f, w.toFloat(), h.toFloat(),
+                intArrayOf(
+                    rgb(6, 8, 12),
+                    rgb(15, 19, 27),
+                    rgb(25, 31, 43),
+                    rgb(9, 12, 18)
+                ),
+                floatArrayOf(0f, 0.34f, 0.68f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), basePaint)
+
+        // Cool platinum / moonlit-steel ambient light plumes (low saturation, high optical contrast)
+        drawOrb(canvas, w, h, OrbSpec(0.16f, 0.14f, 0.64f, argb(148, 194, 210, 232), argb(0, 194, 210, 232)))
+        drawOrb(canvas, w, h, OrbSpec(0.88f, 0.42f, 0.60f, argb(118, 138, 156, 182), argb(0, 138, 156, 182)))
+        drawOrb(canvas, w, h, OrbSpec(0.30f, 0.84f, 0.66f, argb(104, 114, 132, 156), argb(0, 114, 132, 156)))
+
+        // Primary diagonal architectural smoked-glass prism beam for unmistakable Snell refraction
+        val primaryBeam = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, h * 0.60f, w.toFloat(), h * 0.22f,
+                intArrayOf(
+                    argb(0, 148, 166, 192),
+                    argb(56, 176, 194, 218),
+                    argb(138, 236, 244, 254),
+                    argb(50, 146, 164, 190),
+                    argb(0, 108, 124, 148)
+                ),
+                floatArrayOf(0f, 0.34f, 0.50f, 0.66f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.save()
+        canvas.rotate(-20f, w * 0.5f, h * 0.42f)
+        canvas.drawRect(-w * 0.2f, h * 0.33f, w * 1.2f, h * 0.50f, primaryBeam)
+        canvas.restore()
+
+        // Fine specular bevel highlight slicing diagonally across the smoked plane
+        val bevelHighlight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, h * 0.38f, w.toFloat(), h * 0.38f,
+                intArrayOf(
+                    argb(0, 226, 236, 250),
+                    argb(85, 226, 236, 250),
+                    argb(150, 244, 248, 255),
+                    argb(70, 198, 214, 236),
+                    argb(0, 160, 178, 204)
+                ),
+                floatArrayOf(0f, 0.25f, 0.52f, 0.78f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.save()
+        canvas.rotate(-20f, w * 0.5f, h * 0.42f)
+        canvas.drawRect(-w * 0.2f, h * 0.405f, w * 1.2f, h * 0.422f, bevelHighlight)
+        canvas.restore()
+
+        // Secondary cross-cut facet in the lower viewport so bottom dock & cards shimmer cleanly
+        val lowerFacet = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, h * 0.66f, w.toFloat(), h * 0.88f,
+                intArrayOf(
+                    argb(0, 134, 152, 178),
+                    argb(66, 186, 202, 224),
+                    argb(0, 108, 124, 148)
+                ),
+                floatArrayOf(0f, 0.50f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.save()
+        canvas.rotate(16f, w * 0.5f, h * 0.76f)
+        canvas.drawRect(-w * 0.2f, h * 0.70f, w * 1.2f, h * 0.82f, lowerFacet)
+        canvas.restore()
+
+        return bmp
+    }
 
     private fun buildLightField(
         baseColors: IntArray,
