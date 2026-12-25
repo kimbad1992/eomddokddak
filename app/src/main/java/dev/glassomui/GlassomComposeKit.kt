@@ -450,9 +450,23 @@ fun Modifier.glassomPane(
             }
         }
         .drawBehind {
-            if (state == null || !state.scene.isReady) return@drawBehind
             @Suppress("UNUSED_VARIABLE")
-            val rev = state.sceneRevision
+            val rev = state?.sceneRevision ?: 0
+            if (state == null || !state.scene.isReady) {
+                val radPx = if (radiusDp >= 500.dp) size.minDimension / 2f else with(density) { radiusDp.toPx() }
+                val fallbackFill = if (tintAlpha > 0.001f) {
+                    tintColor.copy(alpha = (tintAlpha * 0.72f).coerceIn(0.18f, 0.78f))
+                } else if (state?.darkTheme != false) {
+                    Color.White.copy(alpha = 0.14f)
+                } else {
+                    Color.White.copy(alpha = 0.56f)
+                }
+                drawRoundRect(
+                    color = fallbackFill,
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(radPx, radPx)
+                )
+                return@drawBehind
+            }
             val ox = originInRoot.x
             val oy = originInRoot.y
             rect.set(ox, oy, ox + size.width, oy + size.height)

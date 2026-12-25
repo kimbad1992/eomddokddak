@@ -3,6 +3,7 @@ package com.liquidglass.timer.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.liquidglass.timer.alarm.AlarmRepository
 import com.liquidglass.timer.alert.AlertController
 import com.liquidglass.timer.data.TimerRepository
 import com.liquidglass.timer.model.LiquidThemePalette
@@ -11,6 +12,7 @@ import com.liquidglass.timer.model.TimerUiState
 import com.liquidglass.timer.model.VibrationPattern
 import com.liquidglass.timer.rear.RearDisplayController
 import com.liquidglass.timer.service.TimerForegroundService
+import com.liquidglass.timer.service.WearableNotificationBridge
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -111,6 +113,16 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
             RearDisplayController.launchOnRearDisplay(appContext)
         } else {
             RearDisplayController.dismissRearDisplay(appContext)
+        }
+    }
+
+    fun setWearableBridgeEnabled(enabled: Boolean) {
+        TimerRepository.setWearableBridgeEnabled(enabled)
+        if (!enabled) {
+            WearableNotificationBridge.cancelAllActiveAlerts(
+                context = appContext,
+                alarmIds = AlarmRepository.alarms.value.map { it.id }
+            )
         }
     }
 

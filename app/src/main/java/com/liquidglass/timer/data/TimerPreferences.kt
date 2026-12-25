@@ -37,6 +37,10 @@ class TimerPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_REAR_DISPLAY_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_REAR_DISPLAY_ENABLED, value).apply()
 
+    var wearableBridgeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_WEARABLE_BRIDGE_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_WEARABLE_BRIDGE_ENABLED, value).apply()
+
     var lastHours: Int
         get() = prefs.getInt(KEY_HOURS, 0).coerceIn(0, 23)
         set(value) = prefs.edit().putInt(KEY_HOURS, value.coerceIn(0, 23)).apply()
@@ -57,6 +61,7 @@ class TimerPreferences(context: Context) {
         private const val KEY_THEME_PALETTE = "theme_palette"
         private const val KEY_GLASS_OPACITY = "glass_opacity"
         private const val KEY_REAR_DISPLAY_ENABLED = "rear_display_enabled"
+        private const val KEY_WEARABLE_BRIDGE_ENABLED = "wearable_bridge_enabled"
         private const val KEY_HOURS = "last_hours"
         private const val KEY_MINUTES = "last_minutes"
         private const val KEY_SECONDS = "last_seconds"

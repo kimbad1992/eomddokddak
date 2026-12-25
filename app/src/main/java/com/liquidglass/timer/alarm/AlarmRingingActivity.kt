@@ -7,6 +7,7 @@ import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Spring
@@ -41,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,13 +54,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.lifecycleScope
 import com.liquidglass.timer.data.TimerRepository
 import com.liquidglass.timer.model.LiquidThemePalette
 import com.liquidglass.timer.rear.RearDisplayController
@@ -78,9 +80,11 @@ import dev.glassomui.GlassomBadgeTone
 import dev.glassomui.GlassomButton
 import dev.glassomui.GlassomButtonVariant
 import dev.glassomui.GlassomTokens
-import dev.glassomui.LocalGlassomBackdrop
 import dev.glassomui.LocalGlassomPalette
 import dev.glassomui.glassomPane
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.ceil
@@ -95,6 +99,7 @@ import kotlin.math.roundToInt
 class AlarmRingingActivity : ComponentActivity() {
 
     private var isCapturingWakePhoto by mutableStateOf(false)
+    private var capturingAlarmId by mutableLongStateOf(-1L)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -118,7 +123,20 @@ class AlarmRingingActivity : ComponentActivity() {
             val timerState by TimerRepository.state.collectAsStateWithLifecycle()
             val ringing by AlarmRepository.activeRinging.collectAsStateWithLifecycle()
 
-            LaunchedEffect(ringing) {
+            // Prevent accidentally dismissing the ringing screen via system Back gesture/button
+            BackHandler(enabled = true) { }
+
+            // Reset capture flag immediately if service switched to the next queued alarm
+            LaunchedEffect(ringing?.alarm?.id, ringing?.triggeredAtMillis) {
+                val activeId = ringing?.alarm?.id
+                if (activeId != null && capturingAlarmId != -1L && activeId != capturingAlarmId) {
+                    isCapturingWakePhoto = false
+                    capturingAlarmId = -1L
+                }
+            }
+
+            // Close only when the service clears activeRinging (never prematurely when another alarm is queued)
+            LaunchedEffect(ringing, isCapturingWakePhoto) {
                 if (ringing == null && !isCapturingWakePhoto) {
                     finish()
                 }
@@ -127,61 +145,81 @@ class AlarmRingingActivity : ComponentActivity() {
             LiquidGlassTimerTheme(palette = timerState.themePalette) {
                 val active = ringing
                 if (active != null) {
-                    AlarmRingingScreen(
-                        ringing = active,
-                        themePalette = timerState.themePalette,
-                        glassOpacity = timerState.glassOpacity,
-                        isCapturingWakePhoto = isCapturingWakePhoto,
-                        onMissionUserActive = {
-                            AlarmForegroundService.sendAction(
-                                context = this,
-                                action = AlarmForegroundService.ACTION_MISSION_ACTIVITY,
-                                alarmId = active.alarm.id
-                            )
-                        },
-                        onDismiss = { viaEmergency ->
-                            dismissWithWakePhoto(active.alarm.id, viaEmergency)
-                        },
-                        onSnooze = {
-                            AlarmForegroundService.sendAction(
-                                context = this,
-                                action = AlarmForegroundService.ACTION_SNOOZE,
-                                alarmId = active.alarm.id
-                            )
-                            finish()
-                        }
-                    )
+                    key(active.alarm.id, active.triggeredAtMillis) {
+                        AlarmRingingScreen(
+                            ringing = active,
+                            themePalette = timerState.themePalette,
+                            glassOpacity = timerState.glassOpacity,
+                            isCapturingWakePhoto = isCapturingWakePhoto && capturingAlarmId == active.alarm.id,
+                            onMissionUserActive = {
+                                AlarmForegroundService.sendAction(
+                                    context = this,
+                                    action = AlarmForegroundService.ACTION_MISSION_ACTIVITY,
+                                    alarmId = active.alarm.id
+                                )
+                            },
+                            onDismiss = { viaEmergency ->
+                                dismissWithWakePhoto(active.alarm.id, viaEmergency)
+                            },
+                            onSnooze = {
+                                val sent = AlarmForegroundService.sendAction(
+                                    context = this,
+                                    action = AlarmForegroundService.ACTION_SNOOZE,
+                                    alarmId = active.alarm.id
+                                )
+                                if (!sent) {
+                                    AlarmRepository.setActiveRinging(null)
+                                    finish()
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }
     }
 
     private fun dismissWithWakePhoto(alarmId: Long, viaEmergency: Boolean) {
-        if (isCapturingWakePhoto) return
+        if (isCapturingWakePhoto && capturingAlarmId == alarmId) return
         isCapturingWakePhoto = true
+        capturingAlarmId = alarmId
 
+        val appContext = applicationContext
         // Immediately mute sound & stop vibration while capturing the foreground wake-up photo
         AlarmForegroundService.sendAction(
-            context = this,
+            context = appContext,
             action = AlarmForegroundService.ACTION_SILENCE_FOR_CAPTURE,
             alarmId = alarmId
         )
 
-        lifecycleScope.launch {
-            val logId = AlarmRepository.nextLogId(this@AlarmRingingActivity)
-            val outputFile = AlarmRepository.photoFileForLog(this@AlarmRingingActivity, logId)
-            val photoPath = FrontCameraWakeCapture.captureWakePhoto(this@AlarmRingingActivity, outputFile)
-
-            AlarmForegroundService.sendAction(
-                context = this@AlarmRingingActivity,
-                action = AlarmForegroundService.ACTION_DISMISS,
-                alarmId = alarmId,
-                photoPath = photoPath,
-                dismissedViaEmergency = viaEmergency,
-                logId = logId
-            )
-            isCapturingWakePhoto = false
-            finish()
+        // Use an activity-independent scope so dismissal ALWAYS completes even if this activity is destroyed mid-capture
+        captureDismissScope.launch {
+            var photoPath: String? = null
+            var logId = -1L
+            try {
+                if (AlarmRepository.isUserUnlocked(appContext)) {
+                    logId = AlarmRepository.nextLogId(appContext)
+                    val outputFile = AlarmRepository.photoFileForLog(appContext, logId)
+                    photoPath = FrontCameraWakeCapture.captureWakePhoto(appContext, outputFile)
+                }
+            } catch (_: Exception) {
+            } finally {
+                val sent = AlarmForegroundService.sendAction(
+                    context = appContext,
+                    action = AlarmForegroundService.ACTION_DISMISS,
+                    alarmId = alarmId,
+                    photoPath = photoPath,
+                    dismissedViaEmergency = viaEmergency,
+                    logId = logId
+                )
+                if (capturingAlarmId == alarmId) {
+                    isCapturingWakePhoto = false
+                    capturingAlarmId = -1L
+                }
+                if (!sent) {
+                    AlarmRepository.setActiveRinging(null)
+                }
+            }
         }
     }
 
@@ -190,12 +228,15 @@ class AlarmRingingActivity : ComponentActivity() {
             val active = AlarmRepository.activeRinging.value
             if (active != null && !isCapturingWakePhoto) {
                 if (active.canSnooze) {
-                    AlarmForegroundService.sendAction(
+                    val sent = AlarmForegroundService.sendAction(
                         this,
                         AlarmForegroundService.ACTION_SNOOZE,
                         active.alarm.id
                     )
-                    finish()
+                    if (!sent) {
+                        AlarmRepository.setActiveRinging(null)
+                        finish()
+                    }
                     return true
                 } else if (!active.isMissionRequiredNow) {
                     dismissWithWakePhoto(active.alarm.id, viaEmergency = false)
@@ -204,6 +245,10 @@ class AlarmRingingActivity : ComponentActivity() {
             }
         }
         return super.onKeyDown(keyCode, event)
+    }
+
+    companion object {
+        private val captureDismissScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     }
 }
 
@@ -245,20 +290,18 @@ private fun AlarmRingingScreen(
         brand = spec.brand,
         reduceTransparency = spec.reduceTransparency
     ) {
-        val backdrop = LocalGlassomBackdrop.current
         val palette = LocalGlassomPalette.current
-        val isBackdropReady = (backdrop?.sceneRevision ?: 0) > 0
 
-        if (isBackdropReady) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 22.dp, vertical = 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
+        // Render ringing controls on Frame 1 without blocking on async AGSL wallpaper pyramid build
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 22.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
             // Top Status Badges
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -276,6 +319,13 @@ private fun AlarmRingingScreen(
                     text = badgeTitle,
                     tone = if (isCapturingWakePhoto) GlassomBadgeTone.Success else GlassomBadgeTone.Danger
                 )
+
+                if (ringing.queuedCount > 0 && !isCapturingWakePhoto) {
+                    GlassomBadge(
+                        text = "+${ringing.queuedCount}개 알람 대기 중",
+                        tone = GlassomBadgeTone.Warning
+                    )
+                }
 
                 if (quietSecondsLeft > 0 && !isCapturingWakePhoto) {
                     GlassomBadge(
@@ -437,7 +487,6 @@ private fun AlarmRingingScreen(
                 }
             }
         }
-        }
     }
 }
 
@@ -482,22 +531,33 @@ private fun SlideToDismissBar(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.CenterStart
         ) {
-            Row(
-                modifier = Modifier.align(Alignment.Center),
-                verticalAlignment = Alignment.CenterVertically
+            // Center label inside the open slide track to the right of the resting thumb
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = thumbSize),
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "밀어서 알람 끄기",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = palette.ink.copy(alpha = (1f - progress * 1.4f).coerceIn(0f, 1f))
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Icon(
-                    imageVector = Icons.Outlined.ChevronRight,
-                    contentDescription = null,
-                    tint = palette.muted.copy(alpha = (1f - progress * 1.4f).coerceIn(0f, 1f)),
-                    modifier = Modifier.size(20.dp)
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = "밀어서 알람 끄기",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        color = palette.ink.copy(alpha = (1f - progress * 1.4f).coerceIn(0f, 1f))
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.Outlined.ChevronRight,
+                        contentDescription = null,
+                        tint = palette.muted.copy(alpha = (1f - progress * 1.4f).coerceIn(0f, 1f)),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
 
             Box(

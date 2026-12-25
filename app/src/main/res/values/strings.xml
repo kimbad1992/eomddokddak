@@ -9,4 +9,8 @@
     <string name="notification_channel_alarm_ringing_desc">예약된 알람이 울릴 때 잠금화면 및 하이퍼 아일랜드에 표시됩니다.</string>
     <string name="notification_channel_alarm_snooze">알람 다시 알림(스누즈)</string>
     <string name="notification_channel_alarm_snooze_desc">다시 알림이 예약된 알람의 상태를 표시합니다.</string>
+    <string name="notification_channel_alarm_missed">놓친 알람</string>
+    <string name="notification_channel_alarm_missed_desc">전원 꺼짐이나 무응답으로 놓친 알람을 알려줍니다.</string>
+    <string name="notification_channel_wearable_bridge">스마트 웨어러블 알람 페어링</string>
+    <string name="notification_channel_wearable_bridge_desc">페어링된 스마트 밴드·워치로 알람, 스누즈, 타이머 완료 알림과 제어 버튼을 전달합니다.</string>
 </resources>

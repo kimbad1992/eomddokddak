@@ -58,6 +58,8 @@ fun AppSettingsAndUpdateSheet(
     visible: Boolean,
     permissionStatus: AlarmPermissionStatus,
     updateState: UpdateUiState,
+    wearableBridgeEnabled: Boolean = true,
+    onToggleWearableBridge: (Boolean) -> Unit = {},
     onRequestCameraPermission: () -> Unit,
     onToggleAutoUpdate: (Boolean) -> Unit,
     onCheckUpdateNow: () -> Unit,
@@ -141,11 +143,31 @@ fun AppSettingsAndUpdateSheet(
             overflow = TextOverflow.Ellipsis
         )
 
+        if (!permissionStatus.exactAlarmGranted) {
+            PermissionRowItem(
+                title = "정확한 알람 예약",
+                subtitle = "정각 울림 보장을 위해 알람 권한 필요",
+                granted = false,
+                showDivider = false,
+                onAction = { AlarmPermissionHelper.openExactAlarmSettings(context) }
+            )
+        }
+
+        if (!permissionStatus.notificationsEnabled) {
+            PermissionRowItem(
+                title = "알림 표시 허용",
+                subtitle = "알람·스누즈·놓친 알람 표시에 필수",
+                granted = false,
+                showDivider = !permissionStatus.exactAlarmGranted,
+                onAction = { AlarmPermissionHelper.openAppDetails(context) }
+            )
+        }
+
         PermissionRowItem(
             title = "잠금화면 알람",
             subtitle = "잠금·꺼짐 상태에서 알람 화면 표시",
             granted = permissionStatus.fullScreenIntentGranted,
-            showDivider = false,
+            showDivider = !permissionStatus.exactAlarmGranted || !permissionStatus.notificationsEnabled,
             onAction = { AlarmPermissionHelper.openFullScreenIntentSettings(context) }
         )
 
@@ -221,7 +243,24 @@ fun AppSettingsAndUpdateSheet(
 
         Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(palette.border))
 
-        // Section 2: GitHub Releases Auto-Update
+        // Section 2: Smart Wearable Notification Pairing
+        GlassomRow(
+            label = "스마트 웨어러블 알람 페어링",
+            subtitle = "밴드·워치로 알람·스누즈·타이머 알림 전달",
+            trailing = {
+                GlassomSwitch(
+                    checked = wearableBridgeEnabled,
+                    onCheckedChange = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                        onToggleWearableBridge(it)
+                    }
+                )
+            }
+        )
+
+        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(palette.border))
+
+        // Section 3: GitHub Releases Auto-Update
         GlassomRow(
             label = "GitHub 자동 업데이트",
             subtitle = "v${updateState.currentVersion} · ${AppUpdateManager.REPO_NAME}",

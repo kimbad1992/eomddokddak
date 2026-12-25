@@ -32,6 +32,9 @@ class AlarmSoundController(context: Context) {
     private var audioFocusRequest: AudioFocusRequest? = null
     private var fadeJob: Job? = null
     private var loopMonitorJob: Job? = null
+    private var toneLoopJob: Job? = null
+    private var isLoopingPlayback: Boolean = false
+    private var fallbackActive: Boolean = false
 
     @Synchronized
     fun startAlarmSound(
@@ -74,8 +77,9 @@ class AlarmSoundController(context: Context) {
         val vol = if (ducked) 0.06f else 1.0f
         mediaPlayer?.let { player ->
             runCatching {
-                if (player.isPlaying) {
-                    player.setVolume(vol, vol)
+                player.setVolume(vol, vol)
+                if (!ducked && !player.isPlaying) {
+                    player.start()
                 }
             }
         }
@@ -87,6 +91,10 @@ class AlarmSoundController(context: Context) {
         fadeJob = null
         loopMonitorJob?.cancel()
         loopMonitorJob = null
+        toneLoopJob?.cancel()
+        toneLoopJob = null
+        isLoopingPlayback = false
+        fallbackActive = false
 
         mediaPlayer?.let { player ->
             try {
@@ -128,6 +136,7 @@ class AlarmSoundController(context: Context) {
             .build()
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
             .setAudioAttributes(attrs)
+            .setOnAudioFocusChangeListener { /* Keep alarm audible on USAGE_ALARM without crashing */ }
             .build()
         runCatching {
             manager.requestAudioFocus(request)
@@ -154,6 +163,7 @@ class AlarmSoundController(context: Context) {
         looping: Boolean,
         gentleFadeIn: Boolean
     ) {
+        isLoopingPlayback = looping
         val candidates = buildList {
             val builtIn = BuiltInAlarmSound.fromUri(soundUriString)
             if (builtIn != null) {
@@ -224,6 +234,15 @@ class AlarmSoundController(context: Context) {
                     player.setVolume(1.0f, 1.0f)
                 }
 
+                player.setOnErrorListener { mp, _, _ ->
+                    synchronized(this@AlarmSoundController) {
+                        if (mediaPlayer === mp) {
+                            handleMidPlaybackError()
+                        }
+                    }
+                    true
+                }
+
                 if (useSegmentClip && looping) {
                     player.setOnCompletionListener { mp ->
                         synchronized(this@AlarmSoundController) {
@@ -244,6 +263,15 @@ class AlarmSoundController(context: Context) {
                 if (gentleFadeIn) {
                     startVolumeRamp(player)
                 }
+                player.setOnErrorListener { mp, _, _ ->
+                    synchronized(this@AlarmSoundController) {
+                        if (mediaPlayer === mp) {
+                            handleMidPlaybackError()
+                        }
+                    }
+                    true
+                }
+
                 if (useSegmentClip && looping) {
                     startSegmentLoopMonitor(player, clipStart, clipEnd)
                 }
@@ -256,11 +284,51 @@ class AlarmSoundController(context: Context) {
             }
         }
 
-        // Last-resort fallback tone
+        // Last-resort fallback tone (loops continuously for active alarms so it never goes silent)
+        startLoopingFallbackTone(looping)
+    }
+
+    @Synchronized
+    private fun handleMidPlaybackError() {
+        val shouldLoop = isLoopingPlayback
+        if (!fallbackActive) {
+            stop()
+            fallbackActive = true
+            isLoopingPlayback = shouldLoop
+            playInternal(
+                soundUriString = BuiltInAlarmSound.HORN_WAKEUP.uriString,
+                startMs = 0L,
+                endMs = 0L,
+                looping = shouldLoop,
+                gentleFadeIn = false
+            )
+        } else {
+            stop()
+            isLoopingPlayback = shouldLoop
+            startLoopingFallbackTone(shouldLoop)
+        }
+    }
+
+    private fun startLoopingFallbackTone(looping: Boolean) {
+        toneLoopJob?.cancel()
+        toneLoopJob = null
         try {
             val generator = ToneGenerator(AudioManager.STREAM_ALARM, 90)
-            generator.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, if (looping) 1_500 else 800)
             toneGenerator = generator
+            if (!looping) {
+                generator.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 800)
+                return
+            }
+            toneLoopJob = scope.launch {
+                while (isActive) {
+                    val activeGen = synchronized(this@AlarmSoundController) { toneGenerator }
+                    if (activeGen !== generator) break
+                    runCatching {
+                        generator.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 1_400)
+                    }
+                    delay(1_850L)
+                }
+            }
         } catch (_: Exception) {
         }
     }

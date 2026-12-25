@@ -1,6 +1,7 @@
 package com.liquidglass.timer.alarm
 
 import android.annotation.SuppressLint
+import android.app.AlarmManager
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
@@ -16,7 +17,9 @@ data class AlarmPermissionStatus(
     val batteryOptimizationIgnored: Boolean,
     val installPackagesGranted: Boolean,
     val isXiaomiHyperOs: Boolean,
-    val cameraGranted: Boolean = false
+    val cameraGranted: Boolean = false,
+    val exactAlarmGranted: Boolean = true,
+    val notificationsEnabled: Boolean = true
 ) {
     val coreAlarmGrantedCount: Int
         get() = listOf(
@@ -28,7 +31,7 @@ data class AlarmPermissionStatus(
     val coreAlarmTotalCount: Int = 3
 
     val allCoreAlarmPermissionsGranted: Boolean
-        get() = coreAlarmGrantedCount == coreAlarmTotalCount
+        get() = coreAlarmGrantedCount == coreAlarmTotalCount && exactAlarmGranted && notificationsEnabled
 }
 
 /**
@@ -56,13 +59,25 @@ object AlarmPermissionHelper {
             context.packageManager.canRequestPackageInstalls()
         }.getOrDefault(false)
 
+        val exactAlarmOk = runCatching {
+            val am = context.getSystemService(AlarmManager::class.java)
+            am?.canScheduleExactAlarms() != false
+        }.getOrDefault(true)
+
+        val notificationsOk = runCatching {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            nm?.areNotificationsEnabled() != false
+        }.getOrDefault(true)
+
         return AlarmPermissionStatus(
             fullScreenIntentGranted = fullScreenOk,
             overlayGranted = overlayOk,
             batteryOptimizationIgnored = batteryOk,
             installPackagesGranted = installOk,
             isXiaomiHyperOs = isXiaomiDevice(),
-            cameraGranted = FrontCameraWakeCapture.hasCameraPermission(context)
+            cameraGranted = FrontCameraWakeCapture.hasCameraPermission(context),
+            exactAlarmGranted = exactAlarmOk,
+            notificationsEnabled = notificationsOk
         )
     }
 
@@ -73,6 +88,16 @@ object AlarmPermissionHelper {
             brand.contains("redmi") ||
             brand.contains("poco") ||
             manufacturer.contains("xiaomi")
+    }
+
+    fun openExactAlarmSettings(context: Context) {
+        val intent = Intent(
+            Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+            Uri.parse("package:${context.packageName}")
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (!launchSafely(context, intent)) {
+            openAppDetails(context)
+        }
     }
 
     fun openFullScreenIntentSettings(context: Context) {

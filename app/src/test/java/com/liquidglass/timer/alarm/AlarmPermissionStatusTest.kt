@@ -33,4 +33,21 @@ class AlarmPermissionStatusTest {
         assertEquals(1, status.coreAlarmGrantedCount)
         assertFalse(status.allCoreAlarmPermissionsGranted)
     }
+
+    @Test
+    fun revokedExactAlarmOrNotificationsMarksCorePermissionsIncomplete() {
+        val revokedExact = AlarmPermissionStatus(
+            fullScreenIntentGranted = true,
+            overlayGranted = true,
+            batteryOptimizationIgnored = true,
+            installPackagesGranted = true,
+            isXiaomiHyperOs = false,
+            exactAlarmGranted = false,
+            notificationsEnabled = true
+        )
+        assertFalse(revokedExact.allCoreAlarmPermissionsGranted)
+
+        val blockedNotif = revokedExact.copy(exactAlarmGranted = true, notificationsEnabled = false)
+        assertFalse(blockedNotif.allCoreAlarmPermissionsGranted)
+    }
 }
