@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.media.ToneGenerator
+import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,11 +17,13 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * Plays built-in raw alarm audio, system ringtones, or user-selected local music files
- * over AudioAttributes.USAGE_ALARM with gentle fade-in and optional A-B segment
- * infinite looping until the alarm is dismissed.
+ * over AudioAttributes.USAGE_ALARM with per-alarm volume (10..100%), digital loudness
+ * boost (105..200%, up to +15 dB via [LoudnessEnhancer]), temporary STREAM_ALARM ceiling
+ * management with automatic restore on stop, gentle fade-in, and optional A-B segment looping.
  */
 class AlarmSoundController(context: Context) {
     private val appContext = context.applicationContext
@@ -28,6 +31,7 @@ class AlarmSoundController(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private var mediaPlayer: MediaPlayer? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
     private var toneGenerator: ToneGenerator? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     private var fadeJob: Job? = null
@@ -35,12 +39,17 @@ class AlarmSoundController(context: Context) {
     private var toneLoopJob: Job? = null
     private var isLoopingPlayback: Boolean = false
     private var fallbackActive: Boolean = false
+    private var currentVolumePercent: Int = AlarmItem.DEFAULT_SOUND_VOLUME_PERCENT
+    private var isMissionDucked: Boolean = false
+    private var savedStreamAlarmVolume: Int? = null
+    private var appliedStreamAlarmVolume: Int? = null
 
     @Synchronized
     fun startAlarmSound(
         soundUriString: String?,
         startMs: Long = 0L,
         endMs: Long = 0L,
+        volumePercent: Int = AlarmItem.DEFAULT_SOUND_VOLUME_PERCENT,
         gentleFadeIn: Boolean = true
     ) {
         stop()
@@ -48,6 +57,7 @@ class AlarmSoundController(context: Context) {
             soundUriString = soundUriString,
             startMs = startMs,
             endMs = endMs,
+            volumePercent = volumePercent,
             looping = true,
             gentleFadeIn = gentleFadeIn
         )
@@ -57,31 +67,54 @@ class AlarmSoundController(context: Context) {
     fun playPreview(
         soundUriString: String?,
         startMs: Long = 0L,
-        endMs: Long = 0L
+        endMs: Long = 0L,
+        volumePercent: Int = AlarmItem.DEFAULT_SOUND_VOLUME_PERCENT
     ) {
         stop()
-        // Loop during editor preview so the user can hear the exact A-B loop transition
+        // Loop during editor preview so the user can hear the exact A-B loop transition & volume/boost
         playInternal(
             soundUriString = soundUriString,
             startMs = startMs,
             endMs = endMs,
+            volumePercent = volumePercent,
             looping = true,
             gentleFadeIn = false
         )
     }
 
+    /** Updates playback volume and loudness boost live while previewing or ringing. */
     @Synchronized
-    fun setMissionDucked(ducked: Boolean) {
+    fun updateLiveVolume(volumePercent: Int) {
+        currentVolumePercent = AlarmAudioUtils.clampSoundVolumePercent(volumePercent)
+        if (isMissionDucked) return
         fadeJob?.cancel()
         fadeJob = null
-        val vol = if (ducked) 0.06f else 1.0f
-        mediaPlayer?.let { player ->
+        val player = mediaPlayer ?: return
+        val gain = AlarmAudioUtils.computePlayerLinearGain(currentVolumePercent)
+        val boostMb = AlarmAudioUtils.computeBoostMillibels(currentVolumePercent)
+        runCatching { player.setVolume(gain, gain) }
+        applyLoudnessBoost(player, boostMb)
+    }
+
+    @Synchronized
+    fun setMissionDucked(ducked: Boolean) {
+        isMissionDucked = ducked
+        fadeJob?.cancel()
+        fadeJob = null
+        val player = mediaPlayer ?: return
+        if (ducked) {
+            runCatching { player.setVolume(0.06f, 0.06f) }
+            applyLoudnessBoost(player, 0)
+        } else {
+            val gain = AlarmAudioUtils.computePlayerLinearGain(currentVolumePercent)
+            val boostMb = AlarmAudioUtils.computeBoostMillibels(currentVolumePercent)
             runCatching {
-                player.setVolume(vol, vol)
-                if (!ducked && !player.isPlaying) {
+                player.setVolume(gain, gain)
+                if (!player.isPlaying) {
                     player.start()
                 }
             }
+            applyLoudnessBoost(player, boostMb)
         }
     }
 
@@ -95,6 +128,9 @@ class AlarmSoundController(context: Context) {
         toneLoopJob = null
         isLoopingPlayback = false
         fallbackActive = false
+        isMissionDucked = false
+
+        releaseLoudnessEnhancer()
 
         mediaPlayer?.let { player ->
             try {
@@ -118,6 +154,7 @@ class AlarmSoundController(context: Context) {
             }
         }
         toneGenerator = null
+        restoreAlarmStreamVolume()
         abandonAlarmAudioFocus()
     }
 
@@ -125,6 +162,70 @@ class AlarmSoundController(context: Context) {
     fun release() {
         stop()
         scope.cancel()
+    }
+
+    private fun releaseLoudnessEnhancer() {
+        loudnessEnhancer?.let { enhancer ->
+            runCatching { enhancer.enabled = false }
+            runCatching { enhancer.release() }
+        }
+        loudnessEnhancer = null
+    }
+
+    private fun applyLoudnessBoost(player: MediaPlayer, boostMillibels: Int) {
+        if (boostMillibels <= 0) {
+            loudnessEnhancer?.let { enhancer ->
+                runCatching {
+                    enhancer.setTargetGain(0)
+                    enhancer.enabled = false
+                }
+            }
+            return
+        }
+        val enhancer = loudnessEnhancer ?: runCatching {
+            val sessionId = player.audioSessionId
+            if (sessionId != 0) LoudnessEnhancer(sessionId) else null
+        }.getOrNull()?.also { loudnessEnhancer = it } ?: return
+
+        runCatching {
+            enhancer.setTargetGain(boostMillibels)
+            enhancer.enabled = true
+        }
+    }
+
+    /**
+     * Raises STREAM_ALARM to its full ceiling during active alarm/preview playback so the
+     * per-alarm 10%..200% slider produces predictable, full-range loudness regardless of
+     * a low system alarm volume. Restored automatically in [stop].
+     */
+    private fun applyAlarmStreamVolumeCeiling() {
+        val manager = audioManager ?: return
+        runCatching {
+            val maxVol = manager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+            if (maxVol <= 0) return
+            val currentVol = manager.getStreamVolume(AudioManager.STREAM_ALARM)
+            if (savedStreamAlarmVolume == null) {
+                savedStreamAlarmVolume = currentVol
+            }
+            if (currentVol != maxVol) {
+                manager.setStreamVolume(AudioManager.STREAM_ALARM, maxVol, 0)
+            }
+            appliedStreamAlarmVolume = maxVol
+        }
+    }
+
+    private fun restoreAlarmStreamVolume() {
+        val manager = audioManager ?: return
+        val saved = savedStreamAlarmVolume ?: return
+        val applied = appliedStreamAlarmVolume
+        savedStreamAlarmVolume = null
+        appliedStreamAlarmVolume = null
+        runCatching {
+            // Respect user's manual physical volume key adjustments made during playback
+            if (applied == null || manager.getStreamVolume(AudioManager.STREAM_ALARM) == applied) {
+                manager.setStreamVolume(AudioManager.STREAM_ALARM, saved, 0)
+            }
+        }
     }
 
     private fun requestAlarmAudioFocus() {
@@ -160,10 +261,14 @@ class AlarmSoundController(context: Context) {
         soundUriString: String?,
         startMs: Long,
         endMs: Long,
+        volumePercent: Int,
         looping: Boolean,
         gentleFadeIn: Boolean
     ) {
         isLoopingPlayback = looping
+        isMissionDucked = false
+        currentVolumePercent = AlarmAudioUtils.clampSoundVolumePercent(volumePercent)
+
         val candidates = buildList {
             val builtIn = BuiltInAlarmSound.fromUri(soundUriString)
             if (builtIn != null) {
@@ -181,6 +286,10 @@ class AlarmSoundController(context: Context) {
         }
 
         requestAlarmAudioFocus()
+        applyAlarmStreamVolumeCeiling()
+
+        val targetGain = AlarmAudioUtils.computePlayerLinearGain(currentVolumePercent)
+        val targetBoostMb = AlarmAudioUtils.computeBoostMillibels(currentVolumePercent)
 
         for ((index, candidate) in candidates.withIndex()) {
             val isPrimary = index == 0
@@ -229,9 +338,12 @@ class AlarmSoundController(context: Context) {
                 }
 
                 if (gentleFadeIn) {
-                    player.setVolume(0.25f, 0.25f)
+                    val initialGain = (targetGain * 0.25f).coerceAtLeast(0.03f)
+                    player.setVolume(initialGain, initialGain)
+                    applyLoudnessBoost(player, 0)
                 } else {
-                    player.setVolume(1.0f, 1.0f)
+                    player.setVolume(targetGain, targetGain)
+                    applyLoudnessBoost(player, targetBoostMb)
                 }
 
                 player.setOnErrorListener { mp, _, _ ->
@@ -261,15 +373,7 @@ class AlarmSoundController(context: Context) {
                 createdPlayer = null
 
                 if (gentleFadeIn) {
-                    startVolumeRamp(player)
-                }
-                player.setOnErrorListener { mp, _, _ ->
-                    synchronized(this@AlarmSoundController) {
-                        if (mediaPlayer === mp) {
-                            handleMidPlaybackError()
-                        }
-                    }
-                    true
+                    startVolumeRamp(player, targetGain, targetBoostMb)
                 }
 
                 if (useSegmentClip && looping) {
@@ -277,10 +381,12 @@ class AlarmSoundController(context: Context) {
                 }
                 return
             } catch (_: Exception) {
+                releaseLoudnessEnhancer()
                 runCatching { createdPlayer?.release() }
                 createdPlayer = null
-                stop()
+                mediaPlayer = null
                 requestAlarmAudioFocus()
+                applyAlarmStreamVolumeCeiling()
             }
         }
 
@@ -291,6 +397,7 @@ class AlarmSoundController(context: Context) {
     @Synchronized
     private fun handleMidPlaybackError() {
         val shouldLoop = isLoopingPlayback
+        val targetVol = currentVolumePercent
         if (!fallbackActive) {
             stop()
             fallbackActive = true
@@ -299,12 +406,14 @@ class AlarmSoundController(context: Context) {
                 soundUriString = BuiltInAlarmSound.HORN_WAKEUP.uriString,
                 startMs = 0L,
                 endMs = 0L,
+                volumePercent = targetVol,
                 looping = shouldLoop,
                 gentleFadeIn = false
             )
         } else {
             stop()
             isLoopingPlayback = shouldLoop
+            applyAlarmStreamVolumeCeiling()
             startLoopingFallbackTone(shouldLoop)
         }
     }
@@ -313,7 +422,8 @@ class AlarmSoundController(context: Context) {
         toneLoopJob?.cancel()
         toneLoopJob = null
         try {
-            val generator = ToneGenerator(AudioManager.STREAM_ALARM, 90)
+            val toneVol = ((currentVolumePercent.coerceIn(10, 100)) * 0.95f).roundToInt().coerceIn(20, 100)
+            val generator = ToneGenerator(AudioManager.STREAM_ALARM, toneVol)
             toneGenerator = generator
             if (!looping) {
                 generator.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 800)
@@ -358,17 +468,26 @@ class AlarmSoundController(context: Context) {
         }
     }
 
-    private fun startVolumeRamp(targetPlayer: MediaPlayer) {
+    private fun startVolumeRamp(
+        targetPlayer: MediaPlayer,
+        targetGain: Float,
+        targetBoostMb: Int
+    ) {
         fadeJob?.cancel()
         fadeJob = scope.launch {
             val steps = 15
             for (step in 1..steps) {
                 if (!isActive) break
                 delay(200L)
-                val vol = 0.25f + (0.75f * step / steps)
+                val progress = step / steps.toFloat()
+                val gain = (targetGain * (0.25f + 0.75f * progress)).coerceIn(0.03f, 1.0f)
+                val boostMb = (targetBoostMb * progress).roundToInt().coerceIn(0, targetBoostMb)
                 synchronized(this@AlarmSoundController) {
-                    if (mediaPlayer === targetPlayer) {
-                        runCatching { targetPlayer.setVolume(vol, vol) }
+                    if (mediaPlayer === targetPlayer && !isMissionDucked) {
+                        runCatching { targetPlayer.setVolume(gain, gain) }
+                        if (targetBoostMb > 0) {
+                            applyLoudnessBoost(targetPlayer, boostMb)
+                        }
                     } else {
                         return@launch
                     }

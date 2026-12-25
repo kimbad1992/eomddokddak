@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
@@ -88,6 +89,7 @@ import com.liquidglass.timer.alarm.AlarmPreviewConfig
 import com.liquidglass.timer.alarm.AlarmScheduleCalculator
 import com.liquidglass.timer.alarm.BuiltInAlarmSound
 import com.liquidglass.timer.alarm.MissionDifficulty
+import com.liquidglass.timer.alarm.SavedAlarmSound
 import com.liquidglass.timer.model.VibrationPattern
 import com.liquidglass.timer.ui.theme.ClockDigits
 import dev.glassomui.GlassomButton
@@ -121,14 +123,18 @@ fun AlarmEditorSheet(
     isPreviewing: Boolean,
     existingAlarms: List<AlarmItem> = emptyList(),
     existingGroups: List<AlarmGroup> = emptyList(),
+    savedSounds: List<SavedAlarmSound> = emptyList(),
     externalCustomTimings: List<Long>? = null,
     externalSheetVisible: Boolean = false,
     externalNfcSelection: Pair<String?, String>? = null,
     onConsumeExternalUpdates: () -> Unit = {},
     onSwitchToExistingAlarm: (AlarmItem) -> Unit = {},
+    onRecordSavedSound: (String?, String) -> Unit = { _, _ -> },
+    onRemoveSavedSound: (String) -> Unit = {},
     onRequestVibrationCustomizer: (List<Long>, Int) -> Unit,
     onRequestNfcRegister: (String?, String) -> Unit,
     onTogglePreview: (AlarmPreviewConfig) -> Unit,
+    onUpdatePreviewVolume: (Int) -> Unit = {},
     onStopPreview: () -> Unit,
     onStrengthSample: (Int) -> Unit,
     onSave: (AlarmItem) -> Unit,
@@ -167,6 +173,10 @@ fun AlarmEditorSheet(
     var soundTitle by remember(base.id, openSession) { mutableStateOf(base.soundTitle) }
     var soundStartMs by remember(base.id, openSession) { mutableLongStateOf(base.soundStartMs) }
     var soundEndMs by remember(base.id, openSession) { mutableLongStateOf(base.soundEndMs) }
+    var soundVolumePercent by remember(base.id, openSession) {
+        mutableIntStateOf(AlarmAudioUtils.clampSoundVolumePercent(base.soundVolumePercent))
+    }
+    var editingSavedSounds by remember(base.id, openSession) { mutableStateOf(false) }
     var audioDurationMs by remember(base.id, openSession) { mutableLongStateOf(0L) }
     var isImportingAudio by remember { mutableStateOf(false) }
     var audioImportError by remember { mutableStateOf<String?>(null) }
@@ -223,6 +233,7 @@ fun AlarmEditorSheet(
                         soundStartMs = 0L
                         soundEndMs = 0L
                         audioDurationMs = imported.durationMs
+                        onRecordSavedSound(imported.uriString, imported.displayTitle)
                     },
                     onFailure = { err ->
                         audioImportError = err.localizedMessage ?: "오디오 파일을 불러올 수 없습니다."
@@ -252,7 +263,9 @@ fun AlarmEditorSheet(
                 val resolvedTitle = runCatching {
                     RingtoneManager.getRingtone(context, pickedUri)?.getTitle(context)
                 }.getOrNull()
-                soundTitle = resolvedTitle?.takeIf { it.isNotBlank() } ?: AlarmItem.DEFAULT_SOUND_TITLE
+                val finalTitle = resolvedTitle?.takeIf { it.isNotBlank() } ?: AlarmItem.DEFAULT_SOUND_TITLE
+                soundTitle = finalTitle
+                onRecordSavedSound(pickedUri.toString(), finalTitle)
             } else {
                 soundEnabled = false
                 soundUri = null
@@ -277,9 +290,16 @@ fun AlarmEditorSheet(
         }
     }
 
-    DisposableEffect(visible) {
+    DisposableEffect(sheetVisible) {
+        val hostActivity = context as? Activity
+        if (sheetVisible) {
+            hostActivity?.volumeControlStream = AudioManager.STREAM_ALARM
+        }
         onDispose {
-            if (visible) onStopPreview()
+            if (sheetVisible) {
+                onStopPreview()
+                hostActivity?.volumeControlStream = AudioManager.USE_DEFAULT_STREAM_TYPE
+            }
         }
     }
 
@@ -431,6 +451,7 @@ fun AlarmEditorSheet(
                                     soundUri = soundUri,
                                     soundStartMs = cs,
                                     soundEndMs = if (audioDurationMs > 0L && ce >= audioDurationMs) 0L else ce,
+                                    soundVolumePercent = soundVolumePercent,
                                     vibrationEnabled = vibrationEnabled,
                                     vibrationIntensity = vibrationIntensity,
                                     vibrationPattern = vibrationPattern,
@@ -476,6 +497,7 @@ fun AlarmEditorSheet(
                                     soundTitle = soundTitle,
                                     soundStartMs = soundStartMs,
                                     soundEndMs = soundEndMs,
+                                    soundVolumePercent = soundVolumePercent,
                                     vibrationEnabled = vibrationEnabled,
                                     vibrationIntensity = vibrationIntensity,
                                     vibrationPattern = vibrationPattern,
@@ -918,8 +940,19 @@ fun AlarmEditorSheet(
                         }
                     }
                 }
+                val soundSummary = if (!soundEnabled) {
+                    "꺼짐"
+                } else {
+                    when {
+                        soundVolumePercent > AlarmItem.DEFAULT_SOUND_VOLUME_PERCENT ->
+                            "$soundTitle · ${soundVolumePercent}% 증폭"
+                        soundVolumePercent != AlarmItem.DEFAULT_SOUND_VOLUME_PERCENT ->
+                            "$soundTitle · ${soundVolumePercent}%"
+                        else -> soundTitle
+                    }
+                }
                 SummaryRow(
-                    "소리", Icons.AutoMirrored.Outlined.VolumeUp, if (soundEnabled) soundTitle else "꺼짐",
+                    "소리", Icons.AutoMirrored.Outlined.VolumeUp, soundSummary,
                     showDivider = true, expanded = section == AlarmEditorSection.SOUND
                 ) { toggleDetail(AlarmEditorSection.SOUND) }
                 InlineOptions(section == AlarmEditorSection.SOUND) {
@@ -931,8 +964,10 @@ fun AlarmEditorSheet(
                         })
                     }
                     if (soundEnabled) {
+                        val isSavedSelected = savedSounds.any { it.uriString == soundUri }
                         val isSystemSelected = BuiltInAlarmSound.fromUri(soundUri) == null &&
-                            !AlarmMediaHelper.isCustomLocalMedia(soundUri)
+                            !AlarmMediaHelper.isCustomLocalMedia(soundUri) &&
+                            !isSavedSelected
 
                         FlowRow(
                             modifier = Modifier.fillMaxWidth(),
@@ -960,7 +995,13 @@ fun AlarmEditorSheet(
                                 text = "시스템음",
                                 selected = isSystemSelected,
                                 onClick = {
-                                    val existing = if (isSystemSelected) soundUri?.let(Uri::parse) else null
+                                    val existing = if (BuiltInAlarmSound.fromUri(soundUri) == null &&
+                                        !AlarmMediaHelper.isCustomLocalMedia(soundUri)
+                                    ) {
+                                        soundUri?.let(Uri::parse)
+                                    } else {
+                                        null
+                                    }
                                     val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
                                         putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
                                         putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "시스템 알람 소리 선택")
@@ -980,7 +1021,7 @@ fun AlarmEditorSheet(
                                     audioDocumentLauncher.launch(arrayOf("audio/*"))
                                 },
                                 enabled = !isImportingAudio,
-                                variant = if (AlarmMediaHelper.isCustomLocalMedia(soundUri)) {
+                                variant = if (AlarmMediaHelper.isCustomLocalMedia(soundUri) && !isSavedSelected) {
                                     GlassomButtonVariant.Primary
                                 } else {
                                     GlassomButtonVariant.Default
@@ -993,6 +1034,67 @@ fun AlarmEditorSheet(
                                     )
                                 }
                             )
+                        }
+
+                        if (savedSounds.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "내가 선택한 알람음",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = palette.muted
+                                    )
+                                    Text(
+                                        text = if (editingSavedSounds) "완료" else "목록 편집",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (editingSavedSounds) palette.accent else palette.muted,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable(role = Role.Button) {
+                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                editingSavedSounds = !editingSavedSounds
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    savedSounds.forEach { saved ->
+                                        val isSelected = soundUri == saved.uriString
+                                        GlassomChoicePill(
+                                            text = if (editingSavedSounds) "× ${saved.title}" else saved.title,
+                                            selected = !editingSavedSounds && isSelected,
+                                            onClick = {
+                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                if (editingSavedSounds) {
+                                                    onRemoveSavedSound(saved.uriString)
+                                                    if (savedSounds.size <= 1) {
+                                                        editingSavedSounds = false
+                                                    }
+                                                } else {
+                                                    onStopPreview()
+                                                    soundUri = saved.uriString
+                                                    soundTitle = saved.title
+                                                    soundEnabled = true
+                                                    soundStartMs = 0L
+                                                    soundEndMs = 0L
+                                                    audioImportError = null
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .widthIn(max = 220.dp)
+                                                .clip(CircleShape)
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         // Selected Track Tonal Strip
@@ -1037,6 +1139,68 @@ fun AlarmEditorSheet(
                             }
                         }
 
+                        // Per-alarm Sound Volume & Loudness Boost (10%..200%, >100% applies LoudnessEnhancer)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val isBoosted = AlarmAudioUtils.isVolumeBoosted(soundVolumePercent)
+                            GlassomSlider(
+                                label = "소리 크기",
+                                value = soundVolumePercent.toFloat(),
+                                onValueChange = { raw ->
+                                    val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(
+                                        AlarmItem.MIN_SOUND_VOLUME_PERCENT,
+                                        AlarmItem.MAX_SOUND_VOLUME_PERCENT
+                                    )
+                                    if (snapped != soundVolumePercent) {
+                                        if (snapped == AlarmItem.DEFAULT_SOUND_VOLUME_PERCENT) {
+                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        }
+                                        soundVolumePercent = snapped
+                                        onUpdatePreviewVolume(snapped)
+                                    }
+                                },
+                                valueRange = AlarmItem.MIN_SOUND_VOLUME_PERCENT.toFloat()..AlarmItem.MAX_SOUND_VOLUME_PERCENT.toFloat(),
+                                valueLabel = "${soundVolumePercent}%",
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                AlarmItem.SOUND_VOLUME_PRESETS.forEach { preset ->
+                                    val presetLabel = when {
+                                        preset >= AlarmItem.MAX_SOUND_VOLUME_PERCENT -> "200% 최대"
+                                        preset > AlarmItem.DEFAULT_SOUND_VOLUME_PERCENT -> "${preset}% 증폭"
+                                        else -> "${preset}%"
+                                    }
+                                    GlassomChoicePill(
+                                        text = presetLabel,
+                                        selected = soundVolumePercent == preset,
+                                        compact = true,
+                                        onClick = {
+                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                            soundVolumePercent = preset
+                                            onUpdatePreviewVolume(preset)
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(CircleShape)
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = if (isBoosted) {
+                                    "오디오 증폭 ${AlarmAudioUtils.formatBoostDecibels(soundVolumePercent)} 적용 · 작은 음원을 크게 재생해요"
+                                } else {
+                                    "100% 초과로 올리면 작은 음원을 최대 +15 dB까지 증폭해요"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isBoosted) palette.accent else palette.muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
                         audioImportError?.let { err ->
                             Text(
                                 text = err,
@@ -1045,7 +1209,7 @@ fun AlarmEditorSheet(
                             )
                         }
 
-                        // A–B Segment Loop Trimmer with Dual GlassomUI Role.KNOB RangeSlider
+                        // A–B Segment Loop Trimmer with stationary fixed-height layout (no wrap jump on drag)
                         if (audioDurationMs >= 2_000L) {
                             val (clampedStart, clampedEnd) = AlarmAudioUtils.clampClipRange(
                                 soundStartMs,
@@ -1069,47 +1233,16 @@ fun AlarmEditorSheet(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "반복 구간 (${spanSec}초)",
+                                        text = "반복 구간",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = palette.ink
                                     )
-                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        if (isTrimmed) {
-                                            GlassomButton(
-                                                text = "전체",
-                                                onClick = {
-                                                    soundStartMs = 0L
-                                                    soundEndMs = 0L
-                                                },
-                                                variant = GlassomButtonVariant.Default
-                                            )
-                                        }
-                                        GlassomButton(
-                                            text = if (isPreviewing) "중지" else "구간 듣기",
-                                            onClick = {
-                                                onTogglePreview(
-                                                    AlarmPreviewConfig(
-                                                        soundEnabled = true,
-                                                        soundUri = soundUri,
-                                                        soundStartMs = clampedStart,
-                                                        soundEndMs = if (clampedEnd >= audioDurationMs) 0L else clampedEnd,
-                                                        vibrationEnabled = false,
-                                                        vibrationIntensity = vibrationIntensity,
-                                                        vibrationPattern = vibrationPattern,
-                                                        customTimings = customTimings
-                                                    )
-                                                )
-                                            },
-                                            variant = if (isPreviewing) GlassomButtonVariant.Primary else GlassomButtonVariant.Default,
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector = if (isPreviewing) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
-                                                    contentDescription = "구간 듣기",
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                        )
-                                    }
+                                    Text(
+                                        text = if (isTrimmed) "${spanSec}초 선택" else "전체 (${spanSec}초)",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                        color = if (isTrimmed) palette.accent else palette.muted,
+                                        maxLines = 1
+                                    )
                                 }
 
                                 GlassomRangeSlider(
@@ -1142,6 +1275,55 @@ fun AlarmEditorSheet(
                                         text = "종료 ${AlarmAudioUtils.formatMediaTime(clampedEnd)}",
                                         style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                                         color = palette.accent
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    GlassomButton(
+                                        text = "전체",
+                                        enabled = isTrimmed,
+                                        onClick = {
+                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                            soundStartMs = 0L
+                                            soundEndMs = 0L
+                                        },
+                                        variant = GlassomButtonVariant.Default,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(CircleShape)
+                                    )
+                                    GlassomButton(
+                                        text = if (isPreviewing) "중지" else "구간 듣기",
+                                        onClick = {
+                                            onTogglePreview(
+                                                AlarmPreviewConfig(
+                                                    soundEnabled = true,
+                                                    soundUri = soundUri,
+                                                    soundStartMs = clampedStart,
+                                                    soundEndMs = if (clampedEnd >= audioDurationMs) 0L else clampedEnd,
+                                                    soundVolumePercent = soundVolumePercent,
+                                                    vibrationEnabled = false,
+                                                    vibrationIntensity = vibrationIntensity,
+                                                    vibrationPattern = vibrationPattern,
+                                                    customTimings = customTimings
+                                                )
+                                            )
+                                        },
+                                        variant = if (isPreviewing) GlassomButtonVariant.Primary else GlassomButtonVariant.Default,
+                                        modifier = Modifier
+                                            .weight(1.45f)
+                                            .clip(CircleShape),
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (isPreviewing) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
+                                                contentDescription = "구간 듣기",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     )
                                 }
 

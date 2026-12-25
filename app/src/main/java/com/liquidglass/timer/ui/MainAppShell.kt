@@ -68,6 +68,7 @@ import com.liquidglass.timer.alarm.AlarmPreviewConfig
 import com.liquidglass.timer.alarm.AlarmRingingActivity
 import com.liquidglass.timer.alarm.AlarmUndoToastState
 import com.liquidglass.timer.alarm.RestoredAlarmFocus
+import com.liquidglass.timer.alarm.SavedAlarmSound
 import com.liquidglass.timer.model.LiquidThemePalette
 import com.liquidglass.timer.model.TimerUiState
 import com.liquidglass.timer.model.VibrationPattern
@@ -165,7 +166,11 @@ fun MainAppShell(
     onCancelAlarmSnooze: (Long) -> Unit,
     onTestRingAlarm: (AlarmItem) -> Unit,
     onToggleAlarmPreview: (AlarmPreviewConfig) -> Unit,
+    onUpdateAlarmPreviewVolume: (Int) -> Unit = {},
     onStopAlarmPreview: () -> Unit,
+    savedAlarmSounds: List<SavedAlarmSound> = emptyList(),
+    onRecordSavedAlarmSound: (String?, String) -> Unit = { _, _ -> },
+    onRemoveSavedAlarmSound: (String) -> Unit = {},
     onAlarmStrengthSample: (Int) -> Unit,
     onAlarmLiveTouchStart: (Int) -> Unit,
     onAlarmLiveTouchEnd: () -> Unit,
@@ -714,6 +719,7 @@ fun MainAppShell(
                     .distinctBy { it.groupId }
                     .map { com.liquidglass.timer.alarm.AlarmGroup(it.groupId, it.groupName) }
             },
+            savedSounds = savedAlarmSounds,
             externalCustomTimings = pendingAlarmCustomTimings,
             externalNfcSelection = pendingAlarmNfcSelection,
             onConsumeExternalUpdates = {
@@ -724,6 +730,8 @@ fun MainAppShell(
                 onStopAlarmPreview()
                 editingAlarm = existing to false
             },
+            onRecordSavedSound = onRecordSavedAlarmSound,
+            onRemoveSavedSound = onRemoveSavedAlarmSound,
             onRequestVibrationCustomizer = { timings, intensity ->
                 customizerRequest = Triple(CustomizerTarget.ALARM, timings, intensity)
             },
@@ -731,6 +739,7 @@ fun MainAppShell(
                 nfcRegisterRequest = uid to name
             },
             onTogglePreview = onToggleAlarmPreview,
+            onUpdatePreviewVolume = onUpdateAlarmPreviewVolume,
             onStopPreview = onStopAlarmPreview,
             onStrengthSample = onAlarmStrengthSample,
             onSave = { saved ->

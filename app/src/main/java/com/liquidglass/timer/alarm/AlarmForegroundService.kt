@@ -562,6 +562,7 @@ class AlarmForegroundService : Service() {
                 soundUriString = alarm.soundUri,
                 startMs = alarm.soundStartMs,
                 endMs = alarm.soundEndMs,
+                volumePercent = alarm.soundVolumePercent,
                 gentleFadeIn = true
             )
         } else {

@@ -1,6 +1,7 @@
 package com.liquidglass.timer.alarm
 
 import android.graphics.Color
+import android.media.AudioManager
 import android.os.Bundle
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
@@ -114,6 +115,7 @@ class AlarmRingingActivity : ComponentActivity() {
 
         setShowWhenLocked(true)
         setTurnScreenOn(true)
+        volumeControlStream = AudioManager.STREAM_ALARM
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         if (TimerRepository.state.value.rearDisplayEnabled && RearDisplayController.hasRearDisplay(this)) {

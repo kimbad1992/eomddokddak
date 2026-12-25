@@ -9,7 +9,7 @@ import com.liquidglass.timer.model.encodeTimings
 
 /**
  * Pure-Kotlin line-delimited serializer for AlarmItem lists (backwards-compatible
- * with v1..v6 lines and extended to v7 with one-shot auto-delete and reminder memo).
+ * with v1..v7 lines and extended to v8 with per-alarm sound volume & loudness boost).
  */
 object AlarmCodec {
     private const val VERSION_V1 = "v1"
@@ -19,11 +19,12 @@ object AlarmCodec {
     private const val VERSION_V5 = "v5"
     private const val VERSION_V6 = "v6"
     private const val VERSION_V7 = "v7"
+    private const val VERSION_V8 = "v8"
 
     fun encode(alarms: List<AlarmItem>): String {
         return alarms.joinToString("\n") { alarm ->
             listOf(
-                VERSION_V7,
+                VERSION_V8,
                 alarm.id.toString(),
                 alarm.hour.toString(),
                 alarm.minute.toString(),
@@ -62,7 +63,9 @@ object AlarmCodec {
                 alarm.scheduledTriggerEpochMillis?.toString().orEmpty(),
                 // v7 one-shot delete-after-ring option & reminder memo
                 if (alarm.shouldDeleteAfterRing) "1" else "0",
-                escape(alarm.memo)
+                escape(alarm.memo),
+                // v8 per-alarm sound volume & loudness boost (10..200%)
+                AlarmAudioUtils.clampSoundVolumePercent(alarm.soundVolumePercent).toString()
             ).joinToString("|")
         }
     }
@@ -85,7 +88,8 @@ object AlarmCodec {
             version != VERSION_V4 &&
             version != VERSION_V5 &&
             version != VERSION_V6 &&
-            version != VERSION_V7
+            version != VERSION_V7 &&
+            version != VERSION_V8
         ) return null
 
         val id = parts[1].toLongOrNull() ?: return null
@@ -120,23 +124,32 @@ object AlarmCodec {
         val nfcTagUid = if (hasV2) unescape(parts[24]).ifBlank { null } else null
         val nfcTagName = if (hasV2) unescape(parts[25]) else ""
 
-        val hasV3 = (version == VERSION_V3 || version == VERSION_V4 || version == VERSION_V5 || version == VERSION_V6 || version == VERSION_V7) && parts.size >= 28
+        val hasV3 = (version == VERSION_V3 || version == VERSION_V4 || version == VERSION_V5 || version == VERSION_V6 || version == VERSION_V7 || version == VERSION_V8) && parts.size >= 28
         val soundStartMs = if (hasV3) (parts[26].toLongOrNull()?.coerceAtLeast(0L) ?: 0L) else 0L
         val soundEndMs = if (hasV3) (parts[27].toLongOrNull()?.coerceAtLeast(0L) ?: 0L) else 0L
 
-        val hasV4 = (version == VERSION_V4 || version == VERSION_V5 || version == VERSION_V6 || version == VERSION_V7) && parts.size >= 29
+        val hasV4 = (version == VERSION_V4 || version == VERSION_V5 || version == VERSION_V6 || version == VERSION_V7 || version == VERSION_V8) && parts.size >= 29
         val firstTriggeredEpoch = if (hasV4) parts[28].toLongOrNull() else null
 
-        val hasV5 = (version == VERSION_V5 || version == VERSION_V6 || version == VERSION_V7) && parts.size >= 31
+        val hasV5 = (version == VERSION_V5 || version == VERSION_V6 || version == VERSION_V7 || version == VERSION_V8) && parts.size >= 31
         val groupId = if (hasV5) parts[29].toLongOrNull()?.coerceAtLeast(0L) ?: 0L else 0L
         val groupName = if (hasV5) unescape(parts[30]) else ""
 
-        val hasV6 = (version == VERSION_V6 || version == VERSION_V7) && parts.size >= 32
+        val hasV6 = (version == VERSION_V6 || version == VERSION_V7 || version == VERSION_V8) && parts.size >= 32
         val scheduledTriggerEpoch = if (hasV6) parts[31].toLongOrNull() else null
 
-        val hasV7 = version == VERSION_V7 && parts.size >= 34
+        val hasV7 = (version == VERSION_V7 || version == VERSION_V8) && parts.size >= 34
         val deleteAfterRing = if (hasV7) (parts[32] == "1" && repeatDays.isEmpty()) else false
         val memo = if (hasV7) unescape(parts[33]) else ""
+
+        val hasV8 = version == VERSION_V8 && parts.size >= 35
+        val soundVolumePercent = if (hasV8) {
+            AlarmAudioUtils.clampSoundVolumePercent(
+                parts[34].toIntOrNull() ?: AlarmItem.DEFAULT_SOUND_VOLUME_PERCENT
+            )
+        } else {
+            AlarmItem.DEFAULT_SOUND_VOLUME_PERCENT
+        }
 
         return AlarmItem(
             id = id,
@@ -150,6 +163,7 @@ object AlarmCodec {
             soundTitle = soundTitle,
             soundStartMs = soundStartMs,
             soundEndMs = soundEndMs,
+            soundVolumePercent = soundVolumePercent,
             vibrationEnabled = vibrationEnabled,
             vibrationIntensity = vibrationIntensity,
             vibrationPattern = vibrationPattern,
@@ -175,7 +189,7 @@ object AlarmCodec {
         )
     }
 
-    private fun escape(value: String): String = buildString(value.length) {
+    internal fun escape(value: String): String = buildString(value.length) {
         for (ch in value) {
             when (ch) {
                 '\\' -> append("\\\\")
@@ -187,7 +201,7 @@ object AlarmCodec {
         }
     }
 
-    private fun unescape(value: String): String = buildString(value.length) {
+    internal fun unescape(value: String): String = buildString(value.length) {
         var i = 0
         while (i < value.length) {
             val ch = value[i]
@@ -205,6 +219,40 @@ object AlarmCodec {
                 i++
             }
         }
+    }
+}
+
+/** Pure-Kotlin line-delimited serializer for reusable [SavedAlarmSound] choices. */
+object SavedAlarmSoundCodec {
+    private const val VERSION = "s1"
+
+    fun encode(sounds: List<SavedAlarmSound>): String {
+        return sounds.joinToString("\n") { sound ->
+            listOf(
+                VERSION,
+                AlarmCodec.escape(sound.uriString),
+                AlarmCodec.escape(sound.title),
+                sound.addedAtMillis.coerceAtLeast(0L).toString()
+            ).joinToString("|")
+        }
+    }
+
+    fun decode(raw: String?): List<SavedAlarmSound> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val seen = LinkedHashSet<String>()
+        val result = ArrayList<SavedAlarmSound>()
+        for (line in raw.lineSequence()) {
+            if (line.isBlank()) continue
+            val parts = line.split('|')
+            if (parts.size < 4 || parts[0] != VERSION) continue
+            val uri = AlarmCodec.unescape(parts[1]).trim()
+            if (!SavedAlarmSoundLibrary.isReusableCustomSound(uri)) continue
+            if (!seen.add(uri)) continue
+            val title = AlarmCodec.unescape(parts[2]).trim().ifBlank { "내 알람음" }
+            val addedAt = parts[3].toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+            result.add(SavedAlarmSound(uriString = uri, title = title, addedAtMillis = addedAt))
+        }
+        return result.take(SavedAlarmSoundLibrary.MAX_SAVED_SOUNDS)
     }
 }
 
@@ -297,10 +345,23 @@ class AlarmStore(context: Context) {
         return next
     }
 
+    @Synchronized
+    fun loadSavedSounds(): List<SavedAlarmSound> {
+        return SavedAlarmSoundCodec.decode(prefs.getString(KEY_SAVED_SOUNDS, null))
+    }
+
+    @Synchronized
+    fun saveSavedSounds(sounds: List<SavedAlarmSound>) {
+        prefs.edit()
+            .putString(KEY_SAVED_SOUNDS, SavedAlarmSoundCodec.encode(sounds))
+            .apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "eomddokddak_alarms_prefs"
         private const val KEY_ALARMS = "alarms_v1"
         private const val KEY_ALARMS_BACKUP = "alarms_v1_backup"
+        private const val KEY_SAVED_SOUNDS = "saved_alarm_sounds_v1"
         private const val KEY_NEXT_ID = "next_alarm_id"
         private const val KEY_NEXT_GROUP_ID = "next_alarm_group_id"
         private const val KEY_MIGRATED_TO_DE = "migrated_to_device_protected_v1"
