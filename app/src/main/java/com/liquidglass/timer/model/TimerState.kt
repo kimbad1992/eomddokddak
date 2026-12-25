@@ -64,6 +64,7 @@ data class TimerUiState(
     val themePalette: LiquidThemePalette = LiquidThemePalette.CRYSTAL_LIGHT,
     val glassOpacity: Int = GlassomTokens.Optics.APP_OPACITY, // 0..100 (%) — GlassomUI 3.4.0 app default 22%
     val rearDisplayEnabled: Boolean = true,
+    val wearableBridgeEnabled: Boolean = true,
     val isTestingVibration: Boolean = false,
     val expectedEndTimeMillis: Long? = null
 ) {

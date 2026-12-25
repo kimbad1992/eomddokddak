@@ -7,22 +7,42 @@ import org.junit.Test
 class AlarmCodecGroupTest {
 
     @Test
-    fun groupedAlarmRoundTripsThroughCodecV5() {
+    fun groupedAlarmRoundTripsThroughCodecV6() {
         val alarm = AlarmItem(
             id = 101L,
             hour = 7,
             minute = 5,
             label = "출근",
             groupId = 1001L,
-            groupName = "평일 기상"
+            groupName = "평일 기상",
+            scheduledTriggerEpochMillis = 1_800_000_000_000L
         )
-        val decoded = AlarmCodec.decode(AlarmCodec.encode(listOf(alarm)))
+        val encoded = AlarmCodec.encode(listOf(alarm))
+        val decoded = AlarmCodec.decode(encoded)
 
         assertEquals(1, decoded.size)
         assertEquals(1001L, decoded[0].groupId)
         assertEquals("평일 기상", decoded[0].groupName)
         assertEquals("출근", decoded[0].label)
-        assertTrue(AlarmCodec.encode(listOf(alarm)).startsWith("v5|"))
+        assertEquals(1_800_000_000_000L, decoded[0].scheduledTriggerEpochMillis)
+        assertTrue(encoded.startsWith("v6|"))
+    }
+
+    @Test
+    fun legacyV5LineAndCorruptedLinesDecodeResiliently() {
+        val v5Line = listOf(
+            "v5", "105", "6", "15", "운동", "1", "1,3,5", "1", "", "기상 나팔", "1", "90",
+            "rhythm", "", "5", "", "3", "0", "0", "15", "", "slide", "20", "2", "", "",
+            "0", "0", "", "1005", "아침 루틴"
+        ).joinToString("|")
+        val corrupted = "corrupt|line|missing|fields\nv99|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15\n$v5Line"
+        val decoded = AlarmCodec.decode(corrupted)
+
+        assertEquals(1, decoded.size)
+        assertEquals(105L, decoded[0].id)
+        assertEquals(1005L, decoded[0].groupId)
+        assertEquals("아침 루틴", decoded[0].groupName)
+        assertEquals(null, decoded[0].scheduledTriggerEpochMillis)
     }
 
     @Test

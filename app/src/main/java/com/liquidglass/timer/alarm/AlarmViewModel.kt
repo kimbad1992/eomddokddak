@@ -1,7 +1,6 @@
 package com.liquidglass.timer.alarm
 
 import android.app.Application
-import android.app.NotificationManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.liquidglass.timer.alert.AlertController
@@ -49,6 +48,9 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
     init {
         AlarmRepository.initialize(appContext)
         TimerRepository.initialize(appContext)
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { AlarmScheduler.rescheduleAll(appContext, RescheduleReason.APP_START) }
+        }
     }
 
     fun createNewDraft(): AlarmItem {
@@ -95,8 +97,19 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         }
         val normalized = resolveGroup(draft).copy(
             enabled = true,
-            snoozeUntilEpochMillis = null
+            snoozeUntilEpochMillis = null,
+            snoozeUsedCount = 0,
+            activeDeadlineEpochMillis = null,
+            firstTriggeredEpochMillis = null,
+            scheduledTriggerEpochMillis = null
         )
+        if (AlarmRepository.activeRinging.value != null) {
+            AlarmForegroundService.sendAction(
+                appContext,
+                AlarmForegroundService.ACTION_CANCEL_EXTERNAL,
+                normalized.id
+            )
+        }
         AlarmRepository.upsert(normalized)
         _undoToastState.update { it.removeById(normalized.id) }
         pruneUnusedMediaAsync()
@@ -155,12 +168,12 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
                 showBanner("그룹 알람 ${updated.size}개가 켜졌습니다")
             }
         } else {
-            val activeId = AlarmRepository.activeRinging.value?.alarm?.id
+            val hasActiveService = AlarmRepository.activeRinging.value != null
             for (alarm in updated) {
                 AlarmScheduler.cancelAllForAlarm(appContext, alarm.id)
                 cancelSnoozeNotification(alarm.id)
-                if (activeId == alarm.id) {
-                    AlarmForegroundService.sendAction(appContext, AlarmForegroundService.ACTION_DISMISS, alarm.id)
+                if (hasActiveService) {
+                    AlarmForegroundService.sendAction(appContext, AlarmForegroundService.ACTION_CANCEL_EXTERNAL, alarm.id)
                 }
             }
             showBanner("그룹 알람 ${updated.size}개가 꺼졌습니다")
@@ -168,7 +181,7 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleAlarm(alarmId: Long, enabled: Boolean) {
-        val updated = AlarmRepository.setEnabled(alarmId, enabled) ?: return
+        val updated = AlarmRepository.setEnabled(alarmId, enabled, synchronous = true) ?: return
         if (enabled) {
             val triggerAt = AlarmScheduler.schedulePrimary(appContext, updated)
             if (triggerAt != null) {
@@ -178,8 +191,8 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             AlarmScheduler.cancelAllForAlarm(appContext, alarmId)
             cancelSnoozeNotification(alarmId)
-            if (AlarmRepository.activeRinging.value?.alarm?.id == alarmId) {
-                AlarmForegroundService.sendAction(appContext, AlarmForegroundService.ACTION_DISMISS, alarmId)
+            if (AlarmRepository.activeRinging.value != null) {
+                AlarmForegroundService.sendAction(appContext, AlarmForegroundService.ACTION_CANCEL_EXTERNAL, alarmId)
             }
             showBanner("알람이 꺼졌습니다")
         }
@@ -189,13 +202,20 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         val deleted = AlarmRepository.alarms.value.firstOrNull { it.id == alarmId }
         AlarmScheduler.cancelAllForAlarm(appContext, alarmId)
         cancelSnoozeNotification(alarmId)
-        if (AlarmRepository.activeRinging.value?.alarm?.id == alarmId) {
-            AlarmForegroundService.sendAction(appContext, AlarmForegroundService.ACTION_DISMISS, alarmId)
+        if (AlarmRepository.activeRinging.value != null) {
+            AlarmForegroundService.sendAction(appContext, AlarmForegroundService.ACTION_CANCEL_EXTERNAL, alarmId)
         }
         AlarmRepository.delete(alarmId)
         if (deleted != null) {
+            val sanitizedDeleted = deleted.copy(
+                snoozeUntilEpochMillis = null,
+                snoozeUsedCount = 0,
+                activeDeadlineEpochMillis = null,
+                firstTriggeredEpochMillis = null,
+                scheduledTriggerEpochMillis = null
+            )
             _restoredHighlightTokens.update { it - alarmId }
-            _undoToastState.update { it.push(deleted) }
+            _undoToastState.update { it.push(sanitizedDeleted) }
             scheduleUndoTimeout()
         }
         pruneUnusedMediaAsync()
@@ -203,8 +223,15 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Restores the most recently deleted alarm from the multi-undo stack, rescheduling if enabled. */
     fun restoreDeleted() {
-        val (restored, nextState) = _undoToastState.value.popLatest()
-        if (restored == null) return
+        val (restoredRaw, nextState) = _undoToastState.value.popLatest()
+        if (restoredRaw == null) return
+        val restored = restoredRaw.copy(
+            snoozeUntilEpochMillis = null,
+            snoozeUsedCount = 0,
+            activeDeadlineEpochMillis = null,
+            firstTriggeredEpochMillis = null,
+            scheduledTriggerEpochMillis = null
+        )
         _undoToastState.value = nextState
         AlarmRepository.upsert(restored)
         if (restored.enabled) {
@@ -221,8 +248,17 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Restores every deleted alarm currently held in the multi-undo stack. */
     fun restoreAllDeleted() {
-        val (restoredList, nextState) = _undoToastState.value.popAll()
-        if (restoredList.isEmpty()) return
+        val (restoredListRaw, nextState) = _undoToastState.value.popAll()
+        if (restoredListRaw.isEmpty()) return
+        val restoredList = restoredListRaw.map {
+            it.copy(
+                snoozeUntilEpochMillis = null,
+                snoozeUsedCount = 0,
+                activeDeadlineEpochMillis = null,
+                firstTriggeredEpochMillis = null,
+                scheduledTriggerEpochMillis = null
+            )
+        }
         _undoToastState.value = nextState
         undoExpireJob?.cancel()
         undoExpireJob = null
@@ -283,11 +319,7 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cancelSnooze(alarmId: Long) {
-        AlarmForegroundService.sendAction(
-            context = appContext,
-            action = AlarmForegroundService.ACTION_CANCEL_SNOOZE,
-            alarmId = alarmId
-        )
+        AlarmScheduler.cancelSnoozeAndReschedule(appContext, alarmId)
         showBanner("다시 알림이 해제되었습니다")
     }
 
@@ -380,8 +412,7 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun cancelSnoozeNotification(alarmId: Long) {
-        val nm = appContext.getSystemService(NotificationManager::class.java)
-        nm?.cancel(AlarmForegroundService.snoozeNotificationId(alarmId))
+        AlarmNotificationHelper.cancelSnoozeNotification(appContext, alarmId)
     }
 
     private fun showBanner(message: String) {

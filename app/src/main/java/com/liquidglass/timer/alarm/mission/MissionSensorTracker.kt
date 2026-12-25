@@ -49,7 +49,12 @@ class StepMissionTracker(
         if (stepDetector != null) {
             usingHardwareStepSensor = true
             activeSensor = stepDetector
-            return sm.registerListener(this, stepDetector, SensorManager.SENSOR_DELAY_UI)
+            if (sm.registerListener(this, stepDetector, SensorManager.SENSOR_DELAY_UI)) {
+                return true
+            }
+            // Hardware step sensor registration failed — fall back to accelerometer
+            sm.unregisterListener(this)
+            activeSensor = null
         }
 
         val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return false

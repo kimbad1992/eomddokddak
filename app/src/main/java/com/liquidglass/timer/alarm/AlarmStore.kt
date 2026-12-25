@@ -1,13 +1,15 @@
 package com.liquidglass.timer.alarm
 
 import android.content.Context
+import android.content.SharedPreferences
+import android.os.UserManager
 import com.liquidglass.timer.model.VibrationPattern
 import com.liquidglass.timer.model.decodeTimings
 import com.liquidglass.timer.model.encodeTimings
 
 /**
  * Pure-Kotlin line-delimited serializer for AlarmItem lists (backwards-compatible
- * with v1 lines and extended to v2 with mission, deadline, and snooze limit fields).
+ * with v1..v5 lines and extended to v6 with persisted primary trigger timestamp).
  */
 object AlarmCodec {
     private const val VERSION_V1 = "v1"
@@ -15,11 +17,12 @@ object AlarmCodec {
     private const val VERSION_V3 = "v3"
     private const val VERSION_V4 = "v4"
     private const val VERSION_V5 = "v5"
+    private const val VERSION_V6 = "v6"
 
     fun encode(alarms: List<AlarmItem>): String {
         return alarms.joinToString("\n") { alarm ->
             listOf(
-                VERSION_V5,
+                VERSION_V6,
                 alarm.id.toString(),
                 alarm.hour.toString(),
                 alarm.minute.toString(),
@@ -53,7 +56,9 @@ object AlarmCodec {
                 alarm.firstTriggeredEpochMillis?.toString().orEmpty(),
                 // v5 alarm grouping (groupId 0 = ungrouped)
                 alarm.groupId.toString(),
-                escape(alarm.groupName)
+                escape(alarm.groupName),
+                // v6 persisted primary scheduled trigger epoch for reboot missed-alarm detection
+                alarm.scheduledTriggerEpochMillis?.toString().orEmpty()
             ).joinToString("|")
         }
     }
@@ -70,7 +75,13 @@ object AlarmCodec {
         val parts = line.split('|')
         if (parts.size < 16) return null
         val version = parts[0]
-        if (version != VERSION_V1 && version != VERSION_V2 && version != VERSION_V3 && version != VERSION_V4 && version != VERSION_V5) return null
+        if (version != VERSION_V1 &&
+            version != VERSION_V2 &&
+            version != VERSION_V3 &&
+            version != VERSION_V4 &&
+            version != VERSION_V5 &&
+            version != VERSION_V6
+        ) return null
 
         val id = parts[1].toLongOrNull() ?: return null
         val hour = parts[2].toIntOrNull()?.coerceIn(0, 23) ?: return null
@@ -92,7 +103,7 @@ object AlarmCodec {
         val snoozeMinutes = parts[14].toIntOrNull()?.coerceIn(0, 30) ?: 5
         val snoozeUntil = parts[15].toLongOrNull()
 
-        val hasV2 = (version == VERSION_V2 || version == VERSION_V3 || version == VERSION_V4 || version == VERSION_V5) && parts.size >= 26
+        val hasV2 = version != VERSION_V1 && parts.size >= 26
         val maxSnoozeCount = if (hasV2) (parts[16].toIntOrNull()?.coerceIn(0, 10) ?: 3) else 3
         val snoozeUsedCount = if (hasV2) (parts[17].toIntOrNull()?.coerceAtLeast(0) ?: 0) else 0
         val deadlineEnabled = if (hasV2) parts[18] == "1" else false
@@ -104,16 +115,19 @@ object AlarmCodec {
         val nfcTagUid = if (hasV2) unescape(parts[24]).ifBlank { null } else null
         val nfcTagName = if (hasV2) unescape(parts[25]) else ""
 
-        val hasV3 = (version == VERSION_V3 || version == VERSION_V4 || version == VERSION_V5) && parts.size >= 28
+        val hasV3 = (version == VERSION_V3 || version == VERSION_V4 || version == VERSION_V5 || version == VERSION_V6) && parts.size >= 28
         val soundStartMs = if (hasV3) (parts[26].toLongOrNull()?.coerceAtLeast(0L) ?: 0L) else 0L
         val soundEndMs = if (hasV3) (parts[27].toLongOrNull()?.coerceAtLeast(0L) ?: 0L) else 0L
 
-        val hasV4 = (version == VERSION_V4 || version == VERSION_V5) && parts.size >= 29
+        val hasV4 = (version == VERSION_V4 || version == VERSION_V5 || version == VERSION_V6) && parts.size >= 29
         val firstTriggeredEpoch = if (hasV4) parts[28].toLongOrNull() else null
 
-        val hasV5 = version == VERSION_V5 && parts.size >= 31
+        val hasV5 = (version == VERSION_V5 || version == VERSION_V6) && parts.size >= 31
         val groupId = if (hasV5) parts[29].toLongOrNull()?.coerceAtLeast(0L) ?: 0L else 0L
         val groupName = if (hasV5) unescape(parts[30]) else ""
+
+        val hasV6 = version == VERSION_V6 && parts.size >= 32
+        val scheduledTriggerEpoch = if (hasV6) parts[31].toLongOrNull() else null
 
         return AlarmItem(
             id = id,
@@ -145,7 +159,8 @@ object AlarmCodec {
             nfcTagName = nfcTagName,
             firstTriggeredEpochMillis = firstTriggeredEpoch,
             groupId = groupId,
-            groupName = groupName
+            groupName = groupName,
+            scheduledTriggerEpochMillis = scheduledTriggerEpoch
         )
     }
 
@@ -182,39 +197,101 @@ object AlarmCodec {
     }
 }
 
+/**
+ * Direct-Boot-aware persistent alarm store backed by Device-Protected Storage
+ * (`createDeviceProtectedStorageContext`) with automatic one-time migration from legacy
+ * Credential-Encrypted storage, backup snapshot fallback, and optional synchronous commit.
+ */
 class AlarmStore(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences(
+    private val appContext = context.applicationContext
+    private val deviceContext = appContext.createDeviceProtectedStorageContext()
+    private val prefs: SharedPreferences = deviceContext.getSharedPreferences(
         PREFS_NAME,
         Context.MODE_PRIVATE
     )
 
+    init {
+        migrateLegacyCredentialStorageIfNeeded()
+    }
+
+    private fun migrateLegacyCredentialStorageIfNeeded() {
+        if (prefs.getBoolean(KEY_MIGRATED_TO_DE, false)) return
+        val userManager = appContext.getSystemService(UserManager::class.java)
+        if (userManager?.isUserUnlocked != true) return
+
+        runCatching {
+            val legacyPrefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val legacyRaw = legacyPrefs.getString(KEY_ALARMS, null)
+            val currentRaw = prefs.getString(KEY_ALARMS, null)
+            val editor = prefs.edit()
+            if (currentRaw.isNullOrBlank() && !legacyRaw.isNullOrBlank()) {
+                editor.putString(KEY_ALARMS, legacyRaw)
+                editor.putString(KEY_ALARMS_BACKUP, legacyRaw)
+            }
+            val legacyNextId = legacyPrefs.getLong(KEY_NEXT_ID, 100L)
+            if (legacyNextId > prefs.getLong(KEY_NEXT_ID, 100L)) {
+                editor.putLong(KEY_NEXT_ID, legacyNextId)
+            }
+            val legacyNextGroupId = legacyPrefs.getLong(KEY_NEXT_GROUP_ID, 1000L)
+            if (legacyNextGroupId > prefs.getLong(KEY_NEXT_GROUP_ID, 1000L)) {
+                editor.putLong(KEY_NEXT_GROUP_ID, legacyNextGroupId)
+            }
+            editor.putBoolean(KEY_MIGRATED_TO_DE, true)
+            editor.commit()
+        }
+    }
+
+    @Synchronized
     fun loadAll(): List<AlarmItem> {
-        return AlarmCodec.decode(prefs.getString(KEY_ALARMS, null))
+        migrateLegacyCredentialStorageIfNeeded()
+        val raw = prefs.getString(KEY_ALARMS, null)
+        val primary = AlarmCodec.decode(raw)
+        if (primary.isNotEmpty() || raw.isNullOrBlank()) {
+            return primary
+        }
+        // Fallback to last known good backup if primary raw string was corrupted
+        return AlarmCodec.decode(prefs.getString(KEY_ALARMS_BACKUP, null))
     }
 
-    fun saveAll(alarms: List<AlarmItem>) {
-        prefs.edit().putString(KEY_ALARMS, AlarmCodec.encode(alarms)).apply()
+    @Synchronized
+    fun saveAll(alarms: List<AlarmItem>, synchronous: Boolean = false) {
+        val encoded = AlarmCodec.encode(alarms)
+        val prev = prefs.getString(KEY_ALARMS, null)
+        val editor = prefs.edit()
+            .putString(KEY_ALARMS, encoded)
+        if (!prev.isNullOrBlank()) {
+            editor.putString(KEY_ALARMS_BACKUP, prev)
+        }
+        if (synchronous) {
+            editor.commit()
+        } else {
+            editor.apply()
+        }
     }
 
+    @Synchronized
     fun nextId(): Long {
         val current = prefs.getLong(KEY_NEXT_ID, 100L)
         val maxExisting = loadAll().maxOfOrNull { it.id } ?: 100L
         val next = maxOf(current, maxExisting) + 1L
-        prefs.edit().putLong(KEY_NEXT_ID, next).apply()
+        prefs.edit().putLong(KEY_NEXT_ID, next).commit()
         return next
     }
 
+    @Synchronized
     fun nextGroupId(): Long {
         val current = prefs.getLong(KEY_NEXT_GROUP_ID, 1000L)
         val next = current + 1L
-        prefs.edit().putLong(KEY_NEXT_GROUP_ID, next).apply()
+        prefs.edit().putLong(KEY_NEXT_GROUP_ID, next).commit()
         return next
     }
 
     companion object {
         private const val PREFS_NAME = "eomddokddak_alarms_prefs"
         private const val KEY_ALARMS = "alarms_v1"
+        private const val KEY_ALARMS_BACKUP = "alarms_v1_backup"
         private const val KEY_NEXT_ID = "next_alarm_id"
         private const val KEY_NEXT_GROUP_ID = "next_alarm_group_id"
+        private const val KEY_MIGRATED_TO_DE = "migrated_to_device_protected_v1"
     }
 }

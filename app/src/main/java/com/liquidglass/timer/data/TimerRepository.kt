@@ -1,6 +1,7 @@
 package com.liquidglass.timer.data
 
 import android.content.Context
+import android.os.UserManager
 import com.liquidglass.timer.model.LiquidThemePalette
 import com.liquidglass.timer.model.TimerStatus
 import com.liquidglass.timer.model.TimerUiState
@@ -23,7 +24,11 @@ object TimerRepository {
 
     fun initialize(context: Context) {
         if (prefs != null) return
-        val loaded = TimerPreferences(context)
+        val unlocked = runCatching {
+            context.applicationContext.getSystemService(UserManager::class.java)?.isUserUnlocked != false
+        }.getOrDefault(true)
+        if (!unlocked) return
+        val loaded = runCatching { TimerPreferences(context) }.getOrNull() ?: return
         prefs = loaded
         val initialDuration = ((loaded.lastHours * 3600L) +
             (loaded.lastMinutes * 60L) +
@@ -42,7 +47,8 @@ object TimerRepository {
                     customVibrationTimings = loaded.customVibrationTimings,
                     themePalette = loaded.themePalette,
                     glassOpacity = loaded.glassOpacity,
-                    rearDisplayEnabled = loaded.rearDisplayEnabled
+                    rearDisplayEnabled = loaded.rearDisplayEnabled,
+                    wearableBridgeEnabled = loaded.wearableBridgeEnabled
                 )
             } else {
                 current.copy(
@@ -51,7 +57,8 @@ object TimerRepository {
                     customVibrationTimings = loaded.customVibrationTimings,
                     themePalette = loaded.themePalette,
                     glassOpacity = loaded.glassOpacity,
-                    rearDisplayEnabled = loaded.rearDisplayEnabled
+                    rearDisplayEnabled = loaded.rearDisplayEnabled,
+                    wearableBridgeEnabled = loaded.wearableBridgeEnabled
                 )
             }
         }
@@ -120,6 +127,11 @@ object TimerRepository {
     fun setRearDisplayEnabled(enabled: Boolean) {
         prefs?.rearDisplayEnabled = enabled
         _state.update { it.copy(rearDisplayEnabled = enabled) }
+    }
+
+    fun setWearableBridgeEnabled(enabled: Boolean) {
+        prefs?.wearableBridgeEnabled = enabled
+        _state.update { it.copy(wearableBridgeEnabled = enabled) }
     }
 
     fun setTestingVibration(testing: Boolean) {

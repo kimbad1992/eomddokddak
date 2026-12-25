@@ -244,6 +244,7 @@ fun WalkStepsMissionPanel(
 
     var steps by remember { mutableIntStateOf(0) }
     var completed by remember { mutableStateOf(false) }
+    var sensorUnavailable by remember { mutableStateOf(false) }
 
     fun addSteps(delta: Int) {
         if (completed) return
@@ -260,7 +261,7 @@ fun WalkStepsMissionPanel(
 
     DisposableEffect(context) {
         val tracker = StepMissionTracker(context) { addSteps(1) }
-        tracker.start()
+        sensorUnavailable = !tracker.start()
         onDispose { tracker.stop() }
     }
 
@@ -268,7 +269,11 @@ fun WalkStepsMissionPanel(
         current = steps,
         target = safeTarget,
         unitLabel = "걸음",
-        instruction = "자리에서 일어나 걸으면 해제됩니다",
+        instruction = if (sensorUnavailable) {
+            "걸음 센서를 사용할 수 없습니다 · 하단 비상 해제를 이용하세요"
+        } else {
+            "자리에서 일어나 걸으면 해제됩니다"
+        },
         icon = Icons.AutoMirrored.Outlined.DirectionsWalk,
         showSimulateButton = isTestSimulation,
         simulateLabel = "+5걸음 테스트",
@@ -292,6 +297,7 @@ fun ShakeMissionPanel(
 
     var shakes by remember { mutableIntStateOf(0) }
     var completed by remember { mutableStateOf(false) }
+    var sensorUnavailable by remember { mutableStateOf(false) }
 
     fun addShakes(delta: Int) {
         if (completed) return
@@ -308,7 +314,7 @@ fun ShakeMissionPanel(
 
     DisposableEffect(context) {
         val tracker = ShakeMissionTracker(context) { addShakes(1) }
-        tracker.start()
+        sensorUnavailable = !tracker.start()
         onDispose { tracker.stop() }
     }
 
@@ -316,7 +322,11 @@ fun ShakeMissionPanel(
         current = shakes,
         target = safeTarget,
         unitLabel = "회",
-        instruction = "휴대폰을 힘껏 흔들어 해제하세요",
+        instruction = if (sensorUnavailable) {
+            "가속도 센서를 사용할 수 없습니다 · 하단 비상 해제를 이용하세요"
+        } else {
+            "휴대폰을 힘껏 흔들어 해제하세요"
+        },
         icon = Icons.Outlined.Vibration,
         showSimulateButton = isTestSimulation,
         simulateLabel = "+5회 테스트",

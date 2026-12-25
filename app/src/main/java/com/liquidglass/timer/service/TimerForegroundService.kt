@@ -74,6 +74,7 @@ class TimerForegroundService : Service() {
 
     private fun startTimer(durationMillis: Long) {
         alertController.stopAll()
+        WearableNotificationBridge.cancelTimerFinishedAlert(this)
         tickJob?.cancel()
 
         totalDurationMillis = durationMillis
@@ -148,6 +149,7 @@ class TimerForegroundService : Service() {
     private fun resetTimer() {
         tickJob?.cancel()
         alertController.stopAll()
+        WearableNotificationBridge.cancelTimerFinishedAlert(this)
         releaseWakeLock()
         TimerRepository.markIdle()
         stopSelfSafely()
@@ -217,6 +219,7 @@ class TimerForegroundService : Service() {
         )
         acquireWakeLock(ALARM_WAKE_LOCK_MS)
         startForegroundCompat(buildFinishedNotification())
+        WearableNotificationBridge.postTimerFinishedAlert(this, current.vibrationStrengthLabel)
     }
 
     private fun startForegroundCompat(notification: Notification) {
@@ -232,6 +235,7 @@ class TimerForegroundService : Service() {
     }
 
     private fun stopSelfSafely() {
+        WearableNotificationBridge.cancelTimerFinishedAlert(this)
         stopForeground(STOP_FOREGROUND_REMOVE)
         notificationManager.cancel(NOTIFICATION_ID)
         stopSelf()
@@ -345,13 +349,13 @@ class TimerForegroundService : Service() {
         val stopAction = TimerNotificationAction(
             iconRes = android.R.drawable.ic_menu_close_clear_cancel,
             title = "진동 끄기",
-            intent = servicePendingIntent(ACTION_STOP_ALARM, REQ_STOP)
+            intent = broadcastTimerActionIntent(TimerActionReceiver.ACTION_STOP_TIMER, REQ_STOP)
         )
 
         val addOneMinAction = TimerNotificationAction(
             iconRes = android.R.drawable.ic_input_add,
             title = "+1분",
-            intent = servicePendingIntent(ACTION_ADD_ONE_MINUTE, REQ_ADD_MIN)
+            intent = broadcastTimerActionIntent(TimerActionReceiver.ACTION_ADD_ONE_MINUTE, REQ_ADD_MIN)
         )
 
         return HyperIslandHelper.buildTimerNotification(
@@ -391,9 +395,20 @@ class TimerForegroundService : Service() {
         )
     }
 
+    private fun broadcastTimerActionIntent(action: String, requestCode: Int): PendingIntent {
+        val intent = Intent(this, TimerActionReceiver::class.java).setAction(action)
+        return PendingIntent.getBroadcast(
+            this,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
     override fun onDestroy() {
         tickJob?.cancel()
         alertController.stopAll()
+        WearableNotificationBridge.cancelTimerFinishedAlert(this)
         releaseWakeLock()
         serviceScope.cancel()
         super.onDestroy()

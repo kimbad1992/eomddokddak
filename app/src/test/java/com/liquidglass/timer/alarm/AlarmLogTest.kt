@@ -72,4 +72,29 @@ class AlarmLogTest {
         assertEquals(12, decoded[0].delayMinutes)
         assertTrue(decoded[1].isOnTime)
     }
+
+    @Test
+    fun missedByTimeoutLog_roundTripsV2AndDecodesLegacyV1() {
+        val missed = AlarmLogEntry(
+            id = 2001L,
+            alarmId = 55L,
+            alarmLabel = "기상",
+            scheduledTimeMillis = 1_766_617_200_000L,
+            dismissedTimeMillis = 1_766_618_100_000L,
+            snoozeCount = 1,
+            delaySeconds = 900L,
+            missionType = AlarmMissionType.SLIDE,
+            missedByTimeout = true
+        )
+        val decoded = AlarmLogCodec.decode(AlarmLogCodec.encode(listOf(missed)))
+        assertEquals(listOf(missed), decoded)
+        assertFalse(decoded[0].isOnTime)
+        assertEquals("미응답 (자동 종료)", AlarmLogCalculator.formatDelaySummary(900L, 1, missedByTimeout = true))
+
+        val legacyV1 = "log1|2002|56|구로그|1766617200000|1766617202000|0|2|slide|0|0|"
+        val legacyDecoded = AlarmLogCodec.decode(legacyV1)
+        assertEquals(1, legacyDecoded.size)
+        assertFalse(legacyDecoded[0].missedByTimeout)
+        assertTrue(legacyDecoded[0].isOnTime)
+    }
 }

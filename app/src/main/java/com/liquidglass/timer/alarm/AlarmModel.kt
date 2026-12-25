@@ -81,7 +81,8 @@ data class AlarmItem(
     val nfcTagName: String = "",
     val firstTriggeredEpochMillis: Long? = null, // First ring epoch of current snooze episode
     val groupId: Long = 0L, // 0 = ungrouped; otherwise shared with other alarms in the same group
-    val groupName: String = ""
+    val groupName: String = "",
+    val scheduledTriggerEpochMillis: Long? = null // Persisted primary trigger epoch for missed-alarm detection
 ) {
     val isGrouped: Boolean
         get() = groupId != 0L && groupName.isNotBlank()
@@ -193,7 +194,8 @@ data class ActiveRingingAlarm(
     val isFromSnooze: Boolean,
     val isDeadlineReached: Boolean,
     val isTestSimulation: Boolean = false,
-    val missionQuietUntilEpochMillis: Long? = null
+    val missionQuietUntilEpochMillis: Long? = null,
+    val queuedCount: Int = 0
 ) {
     val canSnooze: Boolean
         get() {

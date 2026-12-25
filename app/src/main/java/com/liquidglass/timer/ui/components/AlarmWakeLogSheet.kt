@@ -318,12 +318,16 @@ private fun WakeLogEntryRow(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
-                text = "${AlarmLogCalculator.formatExactWakeTime(entry.dismissedTimeMillis)} 기상",
+                text = if (entry.missedByTimeout) {
+                    "${AlarmLogCalculator.formatExactWakeTime(entry.dismissedTimeMillis)} 미응답"
+                } else {
+                    "${AlarmLogCalculator.formatExactWakeTime(entry.dismissedTimeMillis)} 기상"
+                },
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.Bold,
                     fontFeatureSettings = "tnum"
                 ),
-                color = palette.ink,
+                color = if (entry.missedByTimeout) palette.danger else palette.ink,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -353,8 +357,13 @@ private fun WakeLogEntryRow(
                     tone = if (entry.snoozeCount == 0) GlassomBadgeTone.Success else GlassomBadgeTone.Warning
                 )
                 GlassomBadge(
-                    text = AlarmLogCalculator.formatDelaySummary(entry.delaySeconds, entry.snoozeCount),
+                    text = AlarmLogCalculator.formatDelaySummary(
+                        delaySeconds = entry.delaySeconds,
+                        snoozeCount = entry.snoozeCount,
+                        missedByTimeout = entry.missedByTimeout
+                    ),
                     tone = when {
+                        entry.missedByTimeout -> GlassomBadgeTone.Danger
                         entry.isOnTime -> GlassomBadgeTone.Success
                         entry.delayMinutes >= 10 -> GlassomBadgeTone.Danger
                         else -> GlassomBadgeTone.Warning

@@ -1,6 +1,7 @@
 package com.liquidglass.timer.alarm
 
 import android.content.Context
+import android.os.UserManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,19 +30,33 @@ object AlarmRepository {
     private var logStore: AlarmLogStore? = null
 
     fun initialize(context: Context) {
-        if (store != null && logStore != null) return
+        val unlocked = isUserUnlocked(context)
+        if (store != null && (logStore != null || !unlocked)) return
         synchronized(this) {
             if (store == null) {
                 val created = AlarmStore(context)
                 store = created
                 _alarms.value = created.loadAll().sortedWith(compareBy({ it.hour }, { it.minute }, { it.id }))
+            } else if (unlocked) {
+                val reloaded = store?.loadAll()
+                if (reloaded != null && _alarms.value.isEmpty() && reloaded.isNotEmpty()) {
+                    _alarms.value = reloaded.sortedWith(compareBy({ it.hour }, { it.minute }, { it.id }))
+                }
             }
-            if (logStore == null) {
-                val createdLogs = AlarmLogStore(context)
-                logStore = createdLogs
-                _logs.value = createdLogs.loadAll()
+            if (logStore == null && unlocked) {
+                runCatching {
+                    val createdLogs = AlarmLogStore(context)
+                    logStore = createdLogs
+                    _logs.value = createdLogs.loadAll()
+                }
             }
         }
+    }
+
+    fun isUserUnlocked(context: Context): Boolean {
+        return runCatching {
+            context.applicationContext.getSystemService(UserManager::class.java)?.isUserUnlocked != false
+        }.getOrDefault(true)
     }
 
     fun nextLogId(context: Context): Long {
@@ -121,7 +136,7 @@ object AlarmRepository {
         }
     }
 
-    fun setEnabled(alarmId: Long, enabled: Boolean): AlarmItem? {
+    fun setEnabled(alarmId: Long, enabled: Boolean, synchronous: Boolean = false): AlarmItem? {
         var result: AlarmItem? = null
         _alarms.update { current ->
             val mapped = current.map { item ->
@@ -131,7 +146,8 @@ object AlarmRepository {
                         snoozeUntilEpochMillis = if (!enabled) null else item.snoozeUntilEpochMillis,
                         snoozeUsedCount = if (!enabled) 0 else item.snoozeUsedCount,
                         activeDeadlineEpochMillis = if (!enabled) null else item.activeDeadlineEpochMillis,
-                        firstTriggeredEpochMillis = if (!enabled) null else item.firstTriggeredEpochMillis
+                        firstTriggeredEpochMillis = if (!enabled) null else item.firstTriggeredEpochMillis,
+                        scheduledTriggerEpochMillis = if (!enabled) null else item.scheduledTriggerEpochMillis
                     )
                     result = next
                     next
@@ -139,7 +155,7 @@ object AlarmRepository {
                     item
                 }
             }
-            store?.saveAll(mapped)
+            store?.saveAll(mapped, synchronous = synchronous)
             mapped
         }
         return result
@@ -161,7 +177,8 @@ object AlarmRepository {
                         snoozeUntilEpochMillis = if (!enabled) null else item.snoozeUntilEpochMillis,
                         snoozeUsedCount = if (!enabled) 0 else item.snoozeUsedCount,
                         activeDeadlineEpochMillis = if (!enabled) null else item.activeDeadlineEpochMillis,
-                        firstTriggeredEpochMillis = if (!enabled) null else item.firstTriggeredEpochMillis
+                        firstTriggeredEpochMillis = if (!enabled) null else item.firstTriggeredEpochMillis,
+                        scheduledTriggerEpochMillis = if (!enabled) null else item.scheduledTriggerEpochMillis
                     )
                     next
                 } else {
@@ -205,7 +222,8 @@ object AlarmRepository {
         snoozeUsedCount: Int,
         activeDeadlineEpochMillis: Long?,
         firstTriggeredEpochMillis: Long? = null,
-        preserveFirstTriggered: Boolean = false
+        preserveFirstTriggered: Boolean = false,
+        synchronous: Boolean = false
     ): AlarmItem? {
         var result: AlarmItem? = null
         _alarms.update { current ->
@@ -227,7 +245,29 @@ object AlarmRepository {
                     item
                 }
             }
-            store?.saveAll(mapped)
+            store?.saveAll(mapped, synchronous = synchronous)
+            mapped
+        }
+        return result
+    }
+
+    fun updateScheduledTrigger(
+        alarmId: Long,
+        scheduledTriggerEpochMillis: Long?,
+        synchronous: Boolean = false
+    ): AlarmItem? {
+        var result: AlarmItem? = null
+        _alarms.update { current ->
+            val mapped = current.map { item ->
+                if (item.id == alarmId) {
+                    val next = item.copy(scheduledTriggerEpochMillis = scheduledTriggerEpochMillis)
+                    result = next
+                    next
+                } else {
+                    item
+                }
+            }
+            store?.saveAll(mapped, synchronous = synchronous)
             mapped
         }
         return result

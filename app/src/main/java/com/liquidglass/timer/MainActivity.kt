@@ -135,6 +135,7 @@ class MainActivity : ComponentActivity() {
                     onSelectThemePalette = timerViewModel::selectThemePalette,
                     onGlassOpacityChange = timerViewModel::updateGlassOpacity,
                     onToggleRearDisplay = timerViewModel::toggleRearDisplay,
+                    onToggleWearableBridge = timerViewModel::setWearableBridgeEnabled,
                     onStartOrResume = timerViewModel::startOrResume,
                     onPause = timerViewModel::pause,
                     onReset = timerViewModel::reset,

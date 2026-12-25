@@ -20,13 +20,14 @@ data class AlarmLogEntry(
     val missionType: AlarmMissionType,
     val dismissedViaEmergency: Boolean = false,
     val isTestSimulation: Boolean = false,
-    val photoPath: String? = null
+    val photoPath: String? = null,
+    val missedByTimeout: Boolean = false
 ) {
     val delayMinutes: Int
         get() = (delaySeconds.coerceAtLeast(0L) / 60L).toInt()
 
     val isOnTime: Boolean
-        get() = snoozeCount == 0 && delaySeconds < 60L
+        get() = !missedByTimeout && snoozeCount == 0 && delaySeconds < 60L
 }
 
 /**
@@ -45,7 +46,12 @@ object AlarmLogCalculator {
         return (computeDelaySeconds(scheduledMillis, dismissedMillis) / 60L).toInt()
     }
 
-    fun formatDelaySummary(delaySeconds: Long, snoozeCount: Int): String {
+    fun formatDelaySummary(
+        delaySeconds: Long,
+        snoozeCount: Int,
+        missedByTimeout: Boolean = false
+    ): String {
+        if (missedByTimeout) return "미응답 (자동 종료)"
         val safeSec = delaySeconds.coerceAtLeast(0L)
         val totalMin = (safeSec / 60L).toInt()
         val remSec = (safeSec % 60L).toInt()
@@ -89,11 +95,12 @@ object AlarmLogCalculator {
  */
 object AlarmLogCodec {
     private const val VERSION_V1 = "log1"
+    private const val VERSION_V2 = "log2"
 
     fun encode(logs: List<AlarmLogEntry>): String {
         return logs.joinToString("\n") { log ->
             listOf(
-                VERSION_V1,
+                VERSION_V2,
                 log.id.toString(),
                 log.alarmId.toString(),
                 escape(log.alarmLabel),
@@ -104,7 +111,8 @@ object AlarmLogCodec {
                 log.missionType.id,
                 if (log.dismissedViaEmergency) "1" else "0",
                 if (log.isTestSimulation) "1" else "0",
-                escape(log.photoPath.orEmpty())
+                escape(log.photoPath.orEmpty()),
+                if (log.missedByTimeout) "1" else "0"
             ).joinToString("|")
         }
     }
@@ -119,7 +127,9 @@ object AlarmLogCodec {
 
     private fun parseLine(line: String): AlarmLogEntry? {
         val parts = line.split('|')
-        if (parts.size < 12 || parts[0] != VERSION_V1) return null
+        if (parts.size < 12) return null
+        val version = parts[0]
+        if (version != VERSION_V1 && version != VERSION_V2) return null
         val id = parts[1].toLongOrNull() ?: return null
         val alarmId = parts[2].toLongOrNull() ?: return null
         val label = unescape(parts[3])
@@ -132,6 +142,7 @@ object AlarmLogCodec {
         val emergency = parts[9] == "1"
         val isTest = parts[10] == "1"
         val photoPath = unescape(parts[11]).ifBlank { null }
+        val missedByTimeout = version == VERSION_V2 && parts.size >= 13 && parts[12] == "1"
 
         return AlarmLogEntry(
             id = id,
@@ -144,7 +155,8 @@ object AlarmLogCodec {
             missionType = missionType,
             dismissedViaEmergency = emergency,
             isTestSimulation = isTest,
-            photoPath = photoPath
+            photoPath = photoPath,
+            missedByTimeout = missedByTimeout
         )
     }
 
