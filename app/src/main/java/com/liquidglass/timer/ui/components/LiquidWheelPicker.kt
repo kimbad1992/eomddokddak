@@ -6,7 +6,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -69,6 +68,7 @@ import dev.glassomui.GlassomButtonVariant
 import dev.glassomui.GlassomCard
 import dev.glassomui.GlassomTokens
 import dev.glassomui.LocalGlassomPalette
+import dev.glassomui.glassomPane
 import java.util.Locale
 import kotlin.math.abs
 
@@ -200,14 +200,13 @@ fun LiquidDurationPicker(
                         modifier = Modifier.fillMaxWidth(),
                         contentAlignment = Alignment.Center
                     ) {
-                        // Borderless tonal highlight pill per GlassomUI 3.4.0 (no nested outlined boxes)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 24.dp)
                                 .height(54.dp)
                                 .clip(RoundedCornerShape(GlassomTokens.RadiusDp.CONTROL.dp))
-                                .background(palette.tonal)
+                                .glassomPane(radiusDp = GlassomTokens.RadiusDp.CONTROL.dp)
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null
@@ -528,14 +527,13 @@ fun LiquidHourMinutePicker(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
-                    // Subtle borderless tonal selection bar (no solid outline inside sheet)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 24.dp)
                             .height(54.dp)
                             .clip(RoundedCornerShape(GlassomTokens.RadiusDp.CONTROL.dp))
-                            .background(palette.tonal)
+                            .glassomPane(radiusDp = GlassomTokens.RadiusDp.CONTROL.dp)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
@@ -747,7 +745,11 @@ private fun InlineNumericTimeBox(
                 .fillMaxWidth()
                 .height(60.dp)
                 .clip(boxShape)
-                .background(if (isFocused) palette.progress.copy(alpha = 0.16f) else palette.tonal),
+                .glassomPane(
+                    radiusDp = GlassomTokens.RadiusDp.CONTROL.dp,
+                    tintColor = palette.progress,
+                    tintAlpha = if (isFocused) 0.16f else 0f
+                ),
             contentAlignment = Alignment.Center
         ) {
             BasicTextField(

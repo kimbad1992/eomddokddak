@@ -327,7 +327,6 @@ private fun VibrationControlSection(
             }
         }
 
-        // Official v3.5.0 Prism analytical vector GlassomSlider (6.2dp thin rail + crystal lens)
         GlassomSlider(
             label = "진동 세기",
             value = vibrationIntensity.toFloat(),
@@ -340,7 +339,6 @@ private fun VibrationControlSection(
             },
             valueRange = 10f..100f,
             valueLabel = "${vibrationIntensity}%",
-            glassBarContainer = false
         )
     }
 }

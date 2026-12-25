@@ -863,7 +863,11 @@ fun NfcTagRegisterSheet(
                 modifier = Modifier
                     .size(76.dp)
                     .clip(CircleShape)
-                    .background(if (scannedUid != null) palette.progress.copy(alpha = 0.20f) else palette.tonal),
+                    .glassomPane(
+                        radiusDp = GlassomTokens.RadiusDp.PILL.dp,
+                        tintColor = palette.progress,
+                        tintAlpha = if (scannedUid != null) 0.20f else 0f
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -900,7 +904,6 @@ fun NfcTagRegisterSheet(
                 value = tagName,
                 onValueChange = { if (it.length <= 20) tagName = it },
                 placeholder = "태그 별명 (예: 화장실 거울, 현관문)",
-                onGlassSurface = false
             )
         }
     }

@@ -515,6 +515,7 @@ fun MainAppShell(
                     options = GlassStyle.entries.map { it.name },
                     selectedIndex = timerState.glassStyle.ordinal,
                     onSelect = { onSelectGlassStyle(GlassStyle.entries[it]) },
+                    onGlassSurface = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 GlassomSlider(
@@ -525,7 +526,6 @@ fun MainAppShell(
                     },
                     valueRange = 0f..100f,
                     valueLabel = "${timerState.glassOpacity}%",
-                    glassBarContainer = false
                 )
 
                 FlowRow(

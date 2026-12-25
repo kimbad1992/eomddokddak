@@ -342,7 +342,7 @@ public final class GlassOptics {
                     float t = max(0.0, 1.0 - d / max(0.001, min(20.0, 0.36 * k)));
                     float shift = min(60.0, 0.65 * k) * (1.0 - sqrt(max(0.0, 1.0 - t*t)));
                     float2 samplePos = p - n * shift;
-                    float3 base = mix(readSharp(samplePos), readSoft(samplePos), big * haze);
+                    float3 base = mix(readSharp(samplePos), readSoft(samplePos), max(big * haze, frostLevel));
                     float3 c = mix(base, readFrost(samplePos), mix(0.72, 0.775, big) * haze);
                     float3 weights = float3(0.2126, 0.7152, 0.0722);
                     float l = dot(c, weights);
@@ -353,11 +353,17 @@ public final class GlassOptics {
                     float3 regular = darkMode > 0.5 ? dark + mix(1.12, 0.98, big)*hue : lit + 0.95*hue;
                     float3 wall = darkMode > 0.5 ? float3(27,28,32)/255.0 : float3(244,245,249)/255.0;
                     c = mix(clamp(mix(clearTone, regular, haze), 0.0, 1.0), wall, solid);
+                    // Shade the tinted body first so its highlight remains neutral. Android
+                    // clips to the round rect, so place the side shadow just inside the edge.
+                    c = mix(c, tintRgba.rgb, tintRgba.a);
                     float up = n.y*n.y;
                     float cap = up*up*up*up;
-                    float shine = 0.25*max(0.0, 1.0-d/1.3)*(0.65*up+0.35*cap*cap) + 0.1*exp(-d/2.2)*cap;
+                    float sideShadow = (1.0-up) * max(0.0, 1.0-d/1.15);
+                    float contact = exp(-abs(d-1.8)/1.4);
+                    c *= 1.0 - 0.17*sideShadow - (0.035 + 0.035*max(n.y, 0.0))*contact;
+                    float shine = 0.32*max(0.0, 1.0-d/1.5)*(0.65*up+0.35*cap*cap) + 0.12*exp(-d/2.2)*cap;
                     c += shine * mix(1.0 + 1.2*dot(c, weights), darkMode > 0.5 ? 0.55 : 0.4, haze) * (1.0-0.7*solid);
-                    return half4(mix(c, tintRgba.rgb, tintRgba.a), 1.0);
+                    return half4(c, 1.0);
                 }
 
                 bool selection = role >= 0.5 && role < 1.5;

@@ -3,14 +3,13 @@ package com.liquidglass.timer.ui.components
 import android.content.Intent
 import android.net.Uri
 import android.view.HapticFeedbackConstants
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -45,11 +44,13 @@ import dev.glassomui.GlassomMeter
 import dev.glassomui.GlassomRow
 import dev.glassomui.GlassomSheet
 import dev.glassomui.GlassomSwitch
+import dev.glassomui.GlassomTokens
 import dev.glassomui.LocalGlassomPalette
+import dev.glassomui.glassomPane
 import java.util.Locale
 
 /**
- * Unified GlassomUI 3.5.0 Settings Sheet (`GlassomSheet`, Layer 2 frosted glass):
+ * Unified GlassomUI 4.0.0 Settings Sheet (`GlassomSheet`, Layer 2 frosted glass):
  * 1. Alarm, Background Wake & Front-Camera Verification Permission Diagnostics
  * 2. GitHub Releases (`kimbad1992/eomddokddak`) Auto-Update Check, Download & Install
  */
@@ -148,7 +149,6 @@ fun AppSettingsAndUpdateSheet(
                 title = "정확한 알람 예약",
                 subtitle = "정각 울림 보장을 위해 알람 권한 필요",
                 granted = false,
-                showDivider = false,
                 onAction = { AlarmPermissionHelper.openExactAlarmSettings(context) }
             )
         }
@@ -158,7 +158,6 @@ fun AppSettingsAndUpdateSheet(
                 title = "알림 표시 허용",
                 subtitle = "알람·스누즈·놓친 알람 표시에 필수",
                 granted = false,
-                showDivider = !permissionStatus.exactAlarmGranted,
                 onAction = { AlarmPermissionHelper.openAppDetails(context) }
             )
         }
@@ -167,7 +166,6 @@ fun AppSettingsAndUpdateSheet(
             title = "잠금화면 알람",
             subtitle = "잠금·꺼짐 상태에서 알람 화면 표시",
             granted = permissionStatus.fullScreenIntentGranted,
-            showDivider = !permissionStatus.exactAlarmGranted || !permissionStatus.notificationsEnabled,
             onAction = { AlarmPermissionHelper.openFullScreenIntentSettings(context) }
         )
 
@@ -175,7 +173,6 @@ fun AppSettingsAndUpdateSheet(
             title = "다른 앱 위에 표시",
             subtitle = "앱 사용 중에도 알람 화면 최상단 표시",
             granted = permissionStatus.overlayGranted,
-            showDivider = true,
             onAction = { AlarmPermissionHelper.openOverlaySettings(context) }
         )
 
@@ -183,7 +180,6 @@ fun AppSettingsAndUpdateSheet(
             title = "배터리 최적화 제외",
             subtitle = "절전 상태에서도 정시 알람·진동 보장",
             granted = permissionStatus.batteryOptimizationIgnored,
-            showDivider = true,
             onAction = { AlarmPermissionHelper.openBatteryOptimizationSettings(context) }
         )
 
@@ -191,7 +187,6 @@ fun AppSettingsAndUpdateSheet(
             title = "전면 카메라 촬영",
             subtitle = "해제 시 기상 인증 사진 자동 저장",
             granted = permissionStatus.cameraGranted,
-            showDivider = true,
             onAction = {
                 if (permissionStatus.cameraGranted) {
                     AlarmPermissionHelper.openAppDetails(context)
@@ -205,7 +200,6 @@ fun AppSettingsAndUpdateSheet(
             title = "알 수 없는 앱 설치",
             subtitle = "GitHub 새 버전 APK 자동 설치",
             granted = permissionStatus.installPackagesGranted,
-            showDivider = true,
             onAction = { AlarmPermissionHelper.openUnknownAppSourcesSettings(context) }
         )
 
@@ -241,10 +235,9 @@ fun AppSettingsAndUpdateSheet(
             }
         }
 
-        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(palette.border))
-
         // Section 2: Smart Wearable Notification Pairing
         GlassomRow(
+            modifier = settingsRow,
             label = "스마트 웨어러블 알람 페어링",
             subtitle = "밴드·워치로 알람·스누즈·타이머 알림 전달",
             trailing = {
@@ -258,10 +251,9 @@ fun AppSettingsAndUpdateSheet(
             }
         )
 
-        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(palette.border))
-
         // Section 3: GitHub Releases Auto-Update
         GlassomRow(
+            modifier = settingsRow,
             label = "GitHub 자동 업데이트",
             subtitle = "v${updateState.currentVersion} · ${AppUpdateManager.REPO_NAME}",
             trailing = {
@@ -369,18 +361,21 @@ fun AppSettingsAndUpdateSheet(
     }
 }
 
+private val settingsRow = Modifier
+    .glassomPane(radiusDp = GlassomTokens.RadiusDp.CONTROL.dp)
+    .padding(horizontal = 12.dp)
+
 @Composable
 private fun PermissionRowItem(
     title: String,
     subtitle: String,
     granted: Boolean,
-    showDivider: Boolean,
     onAction: () -> Unit
 ) {
     GlassomRow(
+        modifier = settingsRow,
         label = title,
         subtitle = subtitle,
-        showDivider = showDivider,
         trailing = {
             GlassomButton(
                 text = if (granted) "허용됨" else "설정",

@@ -65,6 +65,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -482,13 +483,10 @@ fun Modifier.glassomPane(
             rect.set(ox, oy, ox + size.width, oy + size.height)
             val radPx = if (radiusDp >= 500.dp) 0f else with(density) { radiusDp.toPx() }
             val dew = state.glassStyle == GlassStyle.Dew && !state.reduceTransparency
-            if (dew && (role == GlassOptics.Role.SELECTION || (depth > 0 && role == GlassOptics.Role.PANE))) {
-                val fill = when {
-                    tintAlpha > 0f -> tintColor.copy(alpha = tintAlpha)
-                    role == GlassOptics.Role.SELECTION -> Color.Black.copy(alpha = if (state.darkTheme) .27f else .08f)
-                    state.darkTheme -> Color.White.copy(alpha = .10f)
-                    else -> Color.Black.copy(alpha = .06f)
-                }
+            // Dew's resting selection sits on the existing glass. Every pane, including
+            // controls inside cards and sheets, samples the scene at its own coordinates.
+            if (dew && role == GlassOptics.Role.SELECTION) {
+                val fill = Color.Black.copy(alpha = if (state.darkTheme) .27f else .08f)
                 val radius = if (radPx > 0f) radPx else size.minDimension / 2f
                 drawRoundRect(fill, cornerRadius = CornerRadius(radius))
                 return@drawBehind
@@ -621,16 +619,17 @@ fun GlassomCard(
     val radius = if (compact) GlassomTokens.RadiusDp.CARD_COMPACT.dp else GlassomTokens.RadiusDp.CARD.dp
     val shape = RoundedCornerShape(radius)
     val depth = LocalGlassomLayerDepth.current
-    CompositionLocalProvider(LocalGlassomLayerDepth provides (depth + 1)) {
-        Column(
-            modifier = modifier
-                .fillMaxWidth()
-                .glassomPane(radiusDp = radius, role = GlassOptics.Role.PANE, frostLevel = 0f)
-                .clip(shape)
-                .padding(contentPadding),
-            verticalArrangement = Arrangement.spacedBy(GlassomTokens.SpacingDp.S3.dp),
-            content = content,
-        )
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .glassomPane(radiusDp = radius)
+            .clip(shape)
+            .padding(contentPadding),
+        verticalArrangement = Arrangement.spacedBy(GlassomTokens.SpacingDp.S3.dp),
+    ) {
+        CompositionLocalProvider(LocalGlassomLayerDepth provides (depth + 1)) {
+            content()
+        }
     }
 }
 
@@ -727,7 +726,7 @@ fun GlassomButton(
             tintColor = palette.progress,
             tintAlpha = if (depth > 0) 0.78f else 0.72f,
         )
-        variant == GlassomButtonVariant.Default && opticalReady && depth > 0 -> Modifier.glassomPane(
+        variant == GlassomButtonVariant.Default && opticalReady -> Modifier.glassomPane(
             radiusDp = GlassomTokens.RadiusDp.PILL.dp,
             role = GlassOptics.Role.PANE,
             includeDarkTint = false,
@@ -802,27 +801,12 @@ fun GlassomChoicePill(
     compact: Boolean = false,
 ) {
     val palette = LocalGlassomPalette.current
-    val backdrop = LocalGlassomBackdrop.current
-    val depth = LocalGlassomLayerDepth.current
     val minTouch = GlassomTokens.SpacingDp.TOUCH_MIN.dp
     val fg = if (selected) (if (palette.isDark) Color(0xFF041427) else Color.White) else palette.ink
-    val pillBgMod = if (selected && backdrop != null && !backdrop.reduceTransparency) {
-        Modifier.glassomPane(
-            radiusDp = GlassomTokens.RadiusDp.PILL.dp,
-            role = GlassOptics.Role.PANE,
-            opacityOverride = if (depth > 0) 26 else 18,
-            includeDarkTint = false,
-            frostLevel = if (depth > 0) 0.55f else 0.14f,
-            tintColor = palette.progress,
-            tintAlpha = 0.78f,
-        )
-    } else {
-        Modifier.background(if (selected) palette.progress else palette.tonal, CircleShape)
-    }
     Box(
         modifier = modifier
             .then(if (circular) Modifier.size(minTouch) else Modifier.defaultMinSize(minWidth = minTouch, minHeight = minTouch))
-            .then(pillBgMod)
+            .glassomChoiceSurface(selected)
             .clip(CircleShape)
             .semantics { this.selected = selected; this.role = Role.Tab }
             .clickable(onClick = onClick)
@@ -837,6 +821,26 @@ fun GlassomChoicePill(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+/** Shared surface for a selectable pill, including custom icon-and-label choices. */
+fun Modifier.glassomChoiceSurface(selected: Boolean): Modifier = composed {
+    val palette = LocalGlassomPalette.current
+    val nested = LocalGlassomLayerDepth.current > 0
+    val radius = GlassomTokens.RadiusDp.PILL.dp
+    when {
+        LocalGlassomBackdrop.current?.reduceTransparency != false ->
+            background(if (selected) palette.progress else palette.tonal, CircleShape)
+        selected -> glassomPane(
+            radiusDp = radius,
+            opacityOverride = if (nested) 26 else 18,
+            includeDarkTint = false,
+            frostLevel = if (nested) 0.55f else 0.14f,
+            tintColor = palette.progress,
+            tintAlpha = 0.78f,
+        )
+        else -> glassomPane(radiusDp = radius)
     }
 }
 
@@ -1120,6 +1124,7 @@ private fun GlassomSliderTrack(
     val state = LocalGlassomBackdrop.current
     val fallbackOptics = remember(density) { GlassOptics(density) }
     val sliderRect = remember { RectF() }
+    val updateFraction by rememberUpdatedState(onFractionChange)
     var trackOrigin by remember { mutableStateOf(Offset.Zero) }
 
     Canvas(
@@ -1127,19 +1132,19 @@ private fun GlassomSliderTrack(
             .onGloballyPositioned { coords ->
                 if (state != null) trackOrigin = coords.positionInRoot() - state.rootOrigin
             }
-            .pointerInput(onFractionChange) {
+            .pointerInput(Unit) {
                 detectTapGestures { pos ->
                     val inset = 32f * density
                     val span = (size.width - inset * 2f).coerceAtLeast(1f)
-                    onFractionChange(((pos.x - inset) / span).coerceIn(0f, 1f))
+                    updateFraction(((pos.x - inset) / span).coerceIn(0f, 1f))
                 }
             }
-            .pointerInput(onFractionChange) {
+            .pointerInput(Unit) {
                 detectHorizontalDragGestures { change, _ ->
                     change.consume()
                     val inset = 32f * density
                     val span = (size.width - inset * 2f).coerceAtLeast(1f)
-                    onFractionChange(((change.position.x - inset) / span).coerceIn(0f, 1f))
+                    updateFraction(((change.position.x - inset) / span).coerceIn(0f, 1f))
                 }
             },
     ) {
@@ -1414,7 +1419,6 @@ fun GlassomSheet(
                         GlassomIconButton(
                             contentDescription = "닫기",
                             onClick = onDismiss,
-                            glassSurface = false,
                             icon = closeIcon,
                         )
                     }

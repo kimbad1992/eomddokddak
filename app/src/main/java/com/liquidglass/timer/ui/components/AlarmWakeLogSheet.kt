@@ -58,6 +58,7 @@ import dev.glassomui.GlassomIconButton
 import dev.glassomui.GlassomSheet
 import dev.glassomui.GlassomTokens
 import dev.glassomui.LocalGlassomPalette
+import dev.glassomui.glassomPane
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -125,7 +126,7 @@ fun AlarmWakeLogSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(GlassomTokens.RadiusDp.CONTROL.dp))
-                    .background(palette.tonal)
+                    .glassomPane(radiusDp = GlassomTokens.RadiusDp.CONTROL.dp)
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -160,7 +161,7 @@ fun AlarmWakeLogSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(GlassomTokens.RadiusDp.CARD_COMPACT.dp))
-                    .background(palette.tonal)
+                    .glassomPane(radiusDp = GlassomTokens.RadiusDp.CARD_COMPACT.dp)
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -294,7 +295,7 @@ private fun WakeLogEntryRow(
             modifier = Modifier
                 .size(64.dp)
                 .clip(RoundedCornerShape(GlassomTokens.RadiusDp.CONTROL.dp))
-                .background(palette.tonal)
+                .glassomPane(radiusDp = GlassomTokens.RadiusDp.CONTROL.dp)
                 .clickable(enabled = hasPhoto, onClick = onTapPhoto),
             contentAlignment = Alignment.Center
         ) {
@@ -425,7 +426,7 @@ private fun WakePhotoImage(
         )
     } else {
         Box(
-            modifier = modifier.background(palette.tonal),
+            modifier = modifier.glassomPane(radiusDp = GlassomTokens.RadiusDp.CONTROL.dp),
             contentAlignment = Alignment.Center
         ) {
             Icon(

@@ -4,7 +4,6 @@ import android.os.SystemClock
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -51,6 +50,7 @@ import dev.glassomui.GlassomButtonVariant
 import dev.glassomui.GlassomSheet
 import dev.glassomui.GlassomTokens
 import dev.glassomui.LocalGlassomPalette
+import dev.glassomui.glassomPane
 
 private data class RecordedBeat(
     val gapBeforeMs: Long,
@@ -207,9 +207,10 @@ fun VibrationCustomizerSheet(
                 .fillMaxWidth()
                 .height(186.dp)
                 .clip(padShape)
-                .background(
-                    if (isHolding) palette.progress.copy(alpha = 0.22f)
-                    else palette.tonal
+                .glassomPane(
+                    radiusDp = GlassomTokens.RadiusDp.CARD_COMPACT.dp,
+                    tintColor = palette.progress,
+                    tintAlpha = if (isHolding) 0.22f else 0f
                 )
                 .pointerInput(visible) {
                     awaitEachGesture {
@@ -308,7 +309,7 @@ private fun WaveformTimelineBar(
     Box(
         modifier = modifier
             .clip(shape)
-            .background(palette.tonal)
+            .glassomPane(radiusDp = GlassomTokens.RadiusDp.CONTROL.dp)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         contentAlignment = Alignment.CenterStart
     ) {

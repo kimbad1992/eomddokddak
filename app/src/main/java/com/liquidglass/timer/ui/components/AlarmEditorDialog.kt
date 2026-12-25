@@ -12,7 +12,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -104,6 +103,8 @@ import dev.glassomui.GlassomSlider
 import dev.glassomui.GlassomSwitch
 import dev.glassomui.GlassomTokens
 import dev.glassomui.LocalGlassomPalette
+import dev.glassomui.glassomChoiceSurface
+import dev.glassomui.glassomPane
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -432,7 +433,11 @@ fun AlarmEditorSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(GlassomTokens.RadiusDp.CONTROL.dp))
-                            .background(accentTone.copy(alpha = 0.16f))
+                            .glassomPane(
+                                radiusDp = GlassomTokens.RadiusDp.CONTROL.dp,
+                                tintColor = accentTone,
+                                tintAlpha = 0.16f
+                            )
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -640,7 +645,6 @@ fun AlarmEditorSheet(
                 value = label,
                 onValueChange = { if (it.length <= 28) label = it },
                 placeholder = "알람 이름 (예: 기상, 출근 준비)",
-                onGlassSurface = false
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -683,7 +687,6 @@ fun AlarmEditorSheet(
                         }
                     },
                     placeholder = "새 그룹 이름 (예: 평일 기상)",
-                    onGlassSurface = false
                 )
             }
         }
@@ -985,7 +988,7 @@ fun AlarmEditorSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(GlassomTokens.RadiusDp.CONTROL.dp))
-                        .background(palette.tonal)
+                        .glassomPane(radiusDp = GlassomTokens.RadiusDp.CONTROL.dp)
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1044,7 +1047,7 @@ fun AlarmEditorSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(GlassomTokens.RadiusDp.CONTROL.dp))
-                            .background(palette.tonal)
+                            .glassomPane(radiusDp = GlassomTokens.RadiusDp.CONTROL.dp)
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -1241,7 +1244,6 @@ fun AlarmEditorSheet(
                     },
                     valueRange = 10f..100f,
                     valueLabel = "${vibrationIntensity}%",
-                    glassBarContainer = false
                 )
             }
         }
@@ -1279,7 +1281,6 @@ private fun AlarmEditorQuickJumpBar(
     ) {
         itemsIndexed(sections, key = { _, item -> item.name }) { _, section ->
             val selected = section == activeSection
-            val bgColor = if (selected) palette.progress else palette.tonal
             val fgColor = if (selected) {
                 if (palette.isDark) Color(0xFF041427) else Color.White
             } else {
@@ -1288,14 +1289,9 @@ private fun AlarmEditorQuickJumpBar(
 
             Row(
                 modifier = Modifier
-                    .defaultMinSize(minHeight = 36.dp)
+                    .defaultMinSize(minHeight = GlassomTokens.SpacingDp.TOUCH_MIN.dp)
                     .clip(CircleShape)
-                    .background(bgColor)
-                    .border(
-                        width = 1.dp,
-                        color = if (selected) Color.Transparent else palette.border.copy(alpha = 0.4f),
-                        shape = CircleShape
-                    )
+                    .glassomChoiceSurface(selected)
                     .clickable(role = Role.Tab) { onSelectSection(section) }
                     .padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1330,18 +1326,13 @@ private fun AlarmSectionCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val palette = LocalGlassomPalette.current
-    val cardShape = RoundedCornerShape(20.dp)
+    val radius = GlassomTokens.RadiusDp.CARD_COMPACT.dp
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(cardShape)
-            .background(palette.tonal)
-            .border(
-                width = 1.dp,
-                color = palette.border.copy(alpha = 0.50f),
-                shape = cardShape
-            )
+            .clip(RoundedCornerShape(radius))
+            .glassomPane(radiusDp = radius)
             .padding(horizontal = 14.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
