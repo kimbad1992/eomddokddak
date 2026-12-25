@@ -9,7 +9,7 @@ import com.liquidglass.timer.model.encodeTimings
 
 /**
  * Pure-Kotlin line-delimited serializer for AlarmItem lists (backwards-compatible
- * with v1..v5 lines and extended to v6 with persisted primary trigger timestamp).
+ * with v1..v6 lines and extended to v7 with one-shot auto-delete and reminder memo).
  */
 object AlarmCodec {
     private const val VERSION_V1 = "v1"
@@ -18,11 +18,12 @@ object AlarmCodec {
     private const val VERSION_V4 = "v4"
     private const val VERSION_V5 = "v5"
     private const val VERSION_V6 = "v6"
+    private const val VERSION_V7 = "v7"
 
     fun encode(alarms: List<AlarmItem>): String {
         return alarms.joinToString("\n") { alarm ->
             listOf(
-                VERSION_V6,
+                VERSION_V7,
                 alarm.id.toString(),
                 alarm.hour.toString(),
                 alarm.minute.toString(),
@@ -58,7 +59,10 @@ object AlarmCodec {
                 alarm.groupId.toString(),
                 escape(alarm.groupName),
                 // v6 persisted primary scheduled trigger epoch for reboot missed-alarm detection
-                alarm.scheduledTriggerEpochMillis?.toString().orEmpty()
+                alarm.scheduledTriggerEpochMillis?.toString().orEmpty(),
+                // v7 one-shot delete-after-ring option & reminder memo
+                if (alarm.shouldDeleteAfterRing) "1" else "0",
+                escape(alarm.memo)
             ).joinToString("|")
         }
     }
@@ -80,7 +84,8 @@ object AlarmCodec {
             version != VERSION_V3 &&
             version != VERSION_V4 &&
             version != VERSION_V5 &&
-            version != VERSION_V6
+            version != VERSION_V6 &&
+            version != VERSION_V7
         ) return null
 
         val id = parts[1].toLongOrNull() ?: return null
@@ -115,19 +120,23 @@ object AlarmCodec {
         val nfcTagUid = if (hasV2) unescape(parts[24]).ifBlank { null } else null
         val nfcTagName = if (hasV2) unescape(parts[25]) else ""
 
-        val hasV3 = (version == VERSION_V3 || version == VERSION_V4 || version == VERSION_V5 || version == VERSION_V6) && parts.size >= 28
+        val hasV3 = (version == VERSION_V3 || version == VERSION_V4 || version == VERSION_V5 || version == VERSION_V6 || version == VERSION_V7) && parts.size >= 28
         val soundStartMs = if (hasV3) (parts[26].toLongOrNull()?.coerceAtLeast(0L) ?: 0L) else 0L
         val soundEndMs = if (hasV3) (parts[27].toLongOrNull()?.coerceAtLeast(0L) ?: 0L) else 0L
 
-        val hasV4 = (version == VERSION_V4 || version == VERSION_V5 || version == VERSION_V6) && parts.size >= 29
+        val hasV4 = (version == VERSION_V4 || version == VERSION_V5 || version == VERSION_V6 || version == VERSION_V7) && parts.size >= 29
         val firstTriggeredEpoch = if (hasV4) parts[28].toLongOrNull() else null
 
-        val hasV5 = (version == VERSION_V5 || version == VERSION_V6) && parts.size >= 31
+        val hasV5 = (version == VERSION_V5 || version == VERSION_V6 || version == VERSION_V7) && parts.size >= 31
         val groupId = if (hasV5) parts[29].toLongOrNull()?.coerceAtLeast(0L) ?: 0L else 0L
         val groupName = if (hasV5) unescape(parts[30]) else ""
 
-        val hasV6 = version == VERSION_V6 && parts.size >= 32
+        val hasV6 = (version == VERSION_V6 || version == VERSION_V7) && parts.size >= 32
         val scheduledTriggerEpoch = if (hasV6) parts[31].toLongOrNull() else null
+
+        val hasV7 = version == VERSION_V7 && parts.size >= 34
+        val deleteAfterRing = if (hasV7) (parts[32] == "1" && repeatDays.isEmpty()) else false
+        val memo = if (hasV7) unescape(parts[33]) else ""
 
         return AlarmItem(
             id = id,
@@ -160,7 +169,9 @@ object AlarmCodec {
             firstTriggeredEpochMillis = firstTriggeredEpoch,
             groupId = groupId,
             groupName = groupName,
-            scheduledTriggerEpochMillis = scheduledTriggerEpoch
+            scheduledTriggerEpochMillis = scheduledTriggerEpoch,
+            deleteAfterRing = deleteAfterRing,
+            memo = memo
         )
     }
 

@@ -98,4 +98,15 @@ class TimerStateTest {
         assertEquals(0f, zeroTotal.progress, 0.001f)
         assertEquals(100, zeroTotal.elapsedProgressPercent)
     }
+
+    @Test
+    fun normalizeWearableRepeatSeconds_acceptsConfiguredOptionsAndFallsBackCleanly() {
+        assertEquals(0, TimerUiState.normalizeWearableRepeatSeconds(0))
+        assertEquals(3, TimerUiState.normalizeWearableRepeatSeconds(3))
+        assertEquals(5, TimerUiState.normalizeWearableRepeatSeconds(5))
+        assertEquals(10, TimerUiState.normalizeWearableRepeatSeconds(10))
+        assertEquals(15, TimerUiState.normalizeWearableRepeatSeconds(15))
+        assertEquals(TimerUiState.DEFAULT_WEARABLE_REPEAT_SECONDS, TimerUiState.normalizeWearableRepeatSeconds(99))
+        assertEquals(TimerUiState.DEFAULT_WEARABLE_REPEAT_SECONDS, TimerUiState.normalizeWearableRepeatSeconds(-1))
+    }
 }

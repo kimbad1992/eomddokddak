@@ -38,6 +38,7 @@ class AlarmRingingCoordinator(
         data class CancelSnoozeNotification(val alarmId: Long) : Effect
         data class CancelSnoozeScheduleAndNotif(val alarmId: Long) : Effect
         data class DisableOneShotAlarm(val alarmId: Long) : Effect
+        data class DeleteOneShotAlarm(val alarmId: Long) : Effect
         data class PersistRuntimeState(
             val alarmId: Long,
             val snoozeUntilEpochMillis: Long?,
@@ -329,7 +330,11 @@ class AlarmRingingCoordinator(
         }
 
         if (!wasTest) {
-            effects += finalizeNonTestAlarmOnDismiss(latestAlarm, nowMillis)
+            effects += finalizeNonTestAlarmOnDismiss(
+                alarm = latestAlarm,
+                nowMillis = nowMillis,
+                isMissed = isMissed || reason == DismissReason.EXTERNAL_CANCEL
+            )
         }
 
         active = null
@@ -471,7 +476,7 @@ class AlarmRingingCoordinator(
                     alarm = latestAlarm,
                     missedAtMillis = current.triggeredAtMillis
                 )
-                effects += finalizeNonTestAlarmOnDismiss(latestAlarm, nowMillis)
+                effects += finalizeNonTestAlarmOnDismiss(latestAlarm, nowMillis, isMissed = true)
             }
         }
 
@@ -510,10 +515,18 @@ class AlarmRingingCoordinator(
         )
     }
 
-    private fun finalizeNonTestAlarmOnDismiss(alarm: AlarmItem, nowMillis: Long): List<Effect> {
+    private fun finalizeNonTestAlarmOnDismiss(
+        alarm: AlarmItem,
+        nowMillis: Long,
+        isMissed: Boolean
+    ): List<Effect> {
         val effects = mutableListOf<Effect>(Effect.CancelSnoozeScheduleAndNotif(alarm.id))
         if (!alarm.isRepeating) {
-            effects += Effect.DisableOneShotAlarm(alarm.id)
+            if (alarm.shouldDeleteAfterRing && !isMissed) {
+                effects += Effect.DeleteOneShotAlarm(alarm.id)
+            } else {
+                effects += Effect.DisableOneShotAlarm(alarm.id)
+            }
         } else {
             effects += Effect.PersistRuntimeState(
                 alarmId = alarm.id,

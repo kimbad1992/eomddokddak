@@ -119,19 +119,39 @@ object AlarmRepository {
 
     fun getById(id: Long): AlarmItem? = _alarms.value.firstOrNull { it.id == id }
 
-    fun upsert(alarm: AlarmItem) {
+    fun upsert(alarm: AlarmItem, synchronous: Boolean = false) {
         _alarms.update { current ->
             val updated = current.filterNot { it.id == alarm.id } + alarm
             val sorted = updated.sortedWith(compareBy({ it.hour }, { it.minute }, { it.id }))
-            store?.saveAll(sorted)
+            store?.saveAll(sorted, synchronous = synchronous)
             sorted
         }
     }
 
-    fun delete(alarmId: Long) {
+    fun upsertAll(alarmsToUpsert: List<AlarmItem>, synchronous: Boolean = false) {
+        if (alarmsToUpsert.isEmpty()) return
+        val incomingIds = alarmsToUpsert.map { it.id }.toSet()
+        _alarms.update { current ->
+            val updated = current.filterNot { it.id in incomingIds } + alarmsToUpsert
+            val sorted = updated.sortedWith(compareBy({ it.hour }, { it.minute }, { it.id }))
+            store?.saveAll(sorted, synchronous = synchronous)
+            sorted
+        }
+    }
+
+    fun delete(alarmId: Long, synchronous: Boolean = false) {
         _alarms.update { current ->
             val filtered = current.filterNot { it.id == alarmId }
-            store?.saveAll(filtered)
+            store?.saveAll(filtered, synchronous = synchronous)
+            filtered
+        }
+    }
+
+    fun deleteAll(alarmIds: Set<Long>, synchronous: Boolean = false) {
+        if (alarmIds.isEmpty()) return
+        _alarms.update { current ->
+            val filtered = current.filterNot { it.id in alarmIds }
+            store?.saveAll(filtered, synchronous = synchronous)
             filtered
         }
     }

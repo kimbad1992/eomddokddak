@@ -58,6 +58,7 @@ class MainActivity : ComponentActivity() {
             val updateViewModel: AppUpdateViewModel = viewModel()
 
             val timerState by timerViewModel.uiState.collectAsStateWithLifecycle()
+            val wearableTestState by timerViewModel.wearableTestState.collectAsStateWithLifecycle()
             val alarms by alarmViewModel.alarms.collectAsStateWithLifecycle()
             val alarmLogs by alarmViewModel.alarmLogs.collectAsStateWithLifecycle()
             val activeRinging by alarmViewModel.activeRinging.collectAsStateWithLifecycle()
@@ -137,6 +138,11 @@ class MainActivity : ComponentActivity() {
                     onGlassOpacityChange = timerViewModel::updateGlassOpacity,
                     onToggleRearDisplay = timerViewModel::toggleRearDisplay,
                     onToggleWearableBridge = timerViewModel::setWearableBridgeEnabled,
+                    onSelectWearableRepeatInterval = timerViewModel::setWearableRepeatIntervalSeconds,
+                    wearableTestState = wearableTestState,
+                    onSendSingleWearableTest = timerViewModel::sendSingleWearableTest,
+                    onToggleContinuousWearableTest = timerViewModel::toggleContinuousWearableTest,
+                    onStopWearableTest = { timerViewModel.stopWearableTest(clearMessage = true) },
                     onStartOrResume = timerViewModel::startOrResume,
                     onPause = timerViewModel::pause,
                     onReset = timerViewModel::reset,
@@ -147,6 +153,7 @@ class MainActivity : ComponentActivity() {
                     onToggleAlarm = alarmViewModel::toggleAlarm,
                     onToggleAlarmGroup = alarmViewModel::setGroupEnabled,
                     onDeleteAlarm = alarmViewModel::deleteAlarm,
+                    onDeleteAlarms = alarmViewModel::deleteAlarms,
                     undoToastState = undoToastState,
                     restoredHighlightTokens = restoredHighlightTokens,
                     latestRestoredFocus = latestRestoredFocus,

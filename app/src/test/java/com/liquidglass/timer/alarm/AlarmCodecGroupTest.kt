@@ -7,7 +7,7 @@ import org.junit.Test
 class AlarmCodecGroupTest {
 
     @Test
-    fun groupedAlarmRoundTripsThroughCodecV6() {
+    fun groupedAlarmRoundTripsThroughCodecV7() {
         val alarm = AlarmItem(
             id = 101L,
             hour = 7,
@@ -15,7 +15,9 @@ class AlarmCodecGroupTest {
             label = "출근",
             groupId = 1001L,
             groupName = "평일 기상",
-            scheduledTriggerEpochMillis = 1_800_000_000_000L
+            scheduledTriggerEpochMillis = 1_800_000_000_000L,
+            deleteAfterRing = true,
+            memo = "약 먹기\n여권|충전기\\챙기기"
         )
         val encoded = AlarmCodec.encode(listOf(alarm))
         val decoded = AlarmCodec.decode(encoded)
@@ -25,7 +27,35 @@ class AlarmCodecGroupTest {
         assertEquals("평일 기상", decoded[0].groupName)
         assertEquals("출근", decoded[0].label)
         assertEquals(1_800_000_000_000L, decoded[0].scheduledTriggerEpochMillis)
-        assertTrue(encoded.startsWith("v6|"))
+        assertEquals(true, decoded[0].deleteAfterRing)
+        assertEquals("약 먹기\n여권|충전기\\챙기기", decoded[0].memo)
+        assertTrue(encoded.startsWith("v7|"))
+    }
+
+    @Test
+    fun repeatingAlarmNeverPersistsDeleteAfterRingAndLegacyV6DecodesCleanly() {
+        val repeating = AlarmItem(
+            id = 110L,
+            hour = 8,
+            minute = 0,
+            repeatDays = setOf(1, 2, 3),
+            deleteAfterRing = true,
+            memo = "회의 자료"
+        )
+        val decodedRepeating = AlarmCodec.decode(AlarmCodec.encode(listOf(repeating))).single()
+        assertEquals(false, decodedRepeating.deleteAfterRing)
+        assertEquals("회의 자료", decodedRepeating.memo)
+
+        val v6Line = listOf(
+            "v6", "111", "7", "30", "출근", "1", "", "1", "", "기상 나팔", "1", "85",
+            "rhythm", "", "5", "", "3", "0", "0", "15", "", "slide", "20", "2", "", "",
+            "0", "0", "", "0", "", "1800000000000"
+        ).joinToString("|")
+        val decodedV6 = AlarmCodec.decode(v6Line).single()
+        assertEquals(111L, decodedV6.id)
+        assertEquals(1_800_000_000_000L, decodedV6.scheduledTriggerEpochMillis)
+        assertEquals(false, decodedV6.deleteAfterRing)
+        assertEquals("", decodedV6.memo)
     }
 
     @Test

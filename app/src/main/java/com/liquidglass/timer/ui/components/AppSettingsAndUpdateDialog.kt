@@ -4,47 +4,62 @@ import android.content.Intent
 import android.net.Uri
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.Vibration
+import androidx.compose.material.icons.outlined.Watch
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.liquidglass.timer.alarm.AlarmPermissionHelper
 import com.liquidglass.timer.alarm.AlarmPermissionStatus
+import com.liquidglass.timer.model.TimerUiState
 import com.liquidglass.timer.update.AppUpdateManager
 import com.liquidglass.timer.update.UpdatePhase
 import com.liquidglass.timer.update.UpdateUiState
+import com.liquidglass.timer.viewmodel.WearableTestUiState
 import dev.glassomui.GlassomBadge
 import dev.glassomui.GlassomBadgeTone
 import dev.glassomui.GlassomButton
 import dev.glassomui.GlassomButtonVariant
 import dev.glassomui.GlassomCard
+import dev.glassomui.GlassomChoicePill
 import dev.glassomui.GlassomMeter
 import dev.glassomui.GlassomRow
 import dev.glassomui.GlassomSheet
@@ -59,6 +74,7 @@ import java.util.Locale
  * 1. Alarm, Background Wake & Front-Camera Verification Permission Diagnostics
  * 2. GitHub Releases (`kimbad1992/eomddokddak`) Auto-Update Check, Download & Install
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppSettingsAndUpdateSheet(
     visible: Boolean,
@@ -69,6 +85,12 @@ fun AppSettingsAndUpdateSheet(
     openPermissionsInitially: Boolean = false,
     wearableBridgeEnabled: Boolean = true,
     onToggleWearableBridge: (Boolean) -> Unit = {},
+    wearableRepeatIntervalSeconds: Int = TimerUiState.DEFAULT_WEARABLE_REPEAT_SECONDS,
+    onSelectWearableRepeatInterval: (Int) -> Unit = {},
+    wearableTestState: WearableTestUiState = WearableTestUiState(),
+    onSendSingleWearableTest: () -> Unit = {},
+    onToggleContinuousWearableTest: (Int) -> Unit = {},
+    onStopWearableTest: () -> Unit = {},
     onRequestCameraPermission: () -> Unit,
     onToggleAutoUpdate: (Boolean) -> Unit,
     onCheckUpdateNow: () -> Unit,
@@ -80,14 +102,51 @@ fun AppSettingsAndUpdateSheet(
     val context = LocalContext.current
     val view = LocalView.current
     var permissions by remember(visible) { mutableStateOf(openPermissionsInitially) }
+    var wearableSettings by remember(visible) { mutableStateOf(false) }
+    var lastContinuousInterval by remember {
+        mutableIntStateOf(
+            if (wearableRepeatIntervalSeconds > 0) wearableRepeatIntervalSeconds
+            else TimerUiState.DEFAULT_WEARABLE_REPEAT_SECONDS
+        )
+    }
+    LaunchedEffect(wearableRepeatIntervalSeconds) {
+        if (wearableRepeatIntervalSeconds > 0) {
+            lastContinuousInterval = wearableRepeatIntervalSeconds
+        }
+    }
+    LaunchedEffect(wearableBridgeEnabled) {
+        if (!wearableBridgeEnabled && wearableSettings) {
+            wearableSettings = false
+        }
+    }
+    val wearableSubSheetVisible = visible && wearableSettings && wearableBridgeEnabled
+    DisposableEffect(wearableSubSheetVisible) {
+        onDispose {
+            if (wearableSubSheetVisible) {
+                onStopWearableTest()
+            }
+        }
+    }
+
     val missing = permissionStatus.missingAlarmPermissions
-    BackHandler(enabled = visible && permissions) { permissions = false }
+    BackHandler(enabled = visible && (permissions || wearableSubSheetVisible)) {
+        when {
+            wearableSubSheetVisible -> {
+                onStopWearableTest()
+                wearableSettings = false
+            }
+            permissions -> permissions = false
+        }
+    }
 
     GlassomSheet(
         visible = visible,
         title = "설정",
         maxHeightFraction = 0.88f,
-        onDismiss = onDismiss,
+        onDismiss = {
+            onStopWearableTest()
+            onDismiss()
+        },
         closeIcon = {
             Icon(
                 imageVector = Icons.Outlined.Close,
@@ -108,6 +167,22 @@ fun AppSettingsAndUpdateSheet(
                         view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                         onToggleWearableBridge(it)
                     })
+                }
+                AnimatedVisibility(visible = wearableBridgeEnabled) {
+                    val wearableSummary = if (wearableRepeatIntervalSeconds > 0) {
+                        "연속 진동 · ${wearableRepeatIntervalSeconds}초"
+                    } else {
+                        "1회 알림"
+                    }
+                    SummaryRow(
+                        label = "웨어러블 세부 설정",
+                        icon = Icons.Outlined.Watch,
+                        value = wearableSummary,
+                        showDivider = true
+                    ) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        wearableSettings = true
+                    }
                 }
             }
         }
@@ -327,6 +402,168 @@ fun AppSettingsAndUpdateSheet(
                     text = "앱 상세 권한",
                     onClick = { AlarmPermissionHelper.openAppDetails(context) },
                     variant = GlassomButtonVariant.Default
+                )
+            }
+        }
+    }
+
+    GlassomSheet(
+        visible = wearableSubSheetVisible,
+        title = "웨어러블 설정",
+        maxHeightFraction = 0.88f,
+        scrimAlphaScale = 0.42f,
+        onDismiss = {
+            onStopWearableTest()
+            wearableSettings = false
+        },
+        closeIcon = {
+            Icon(
+                imageVector = Icons.Outlined.Close,
+                contentDescription = "닫기",
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    ) {
+        val continuousEnabled = wearableRepeatIntervalSeconds > 0
+        val effectiveTestInterval = if (continuousEnabled) wearableRepeatIntervalSeconds else lastContinuousInterval
+
+        Text("진동 방식", style = MaterialTheme.typography.titleMedium, color = palette.muted)
+        GlassomCard(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassomRow(
+                    label = "연속 진동",
+                    subtitle = if (continuousEnabled) {
+                        "알람·타이머가 꺼질 때까지 ${wearableRepeatIntervalSeconds}초마다 재진동"
+                    } else {
+                        "알람 시작 시 1회만 진동 (밴드 알림함 깔끔 유지)"
+                    },
+                    subtitleMaxLines = 2
+                ) {
+                    GlassomSwitch(
+                        checked = continuousEnabled,
+                        onCheckedChange = { enabled ->
+                            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                            onSelectWearableRepeatInterval(if (enabled) lastContinuousInterval else 0)
+                        }
+                    )
+                }
+
+                AnimatedVisibility(visible = continuousEnabled) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "재전송 간격",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = palette.muted
+                        )
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            TimerUiState.WEARABLE_CONTINUOUS_INTERVAL_OPTIONS.forEach { sec ->
+                                GlassomChoicePill(
+                                    text = "${sec}초",
+                                    selected = wearableRepeatIntervalSeconds == sec,
+                                    compact = true,
+                                    onClick = {
+                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        lastContinuousInterval = sec
+                                        onSelectWearableRepeatInterval(sec)
+                                    },
+                                    modifier = Modifier.clip(CircleShape)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "갤럭시 핏 3는 같은 ID로 덮어쓰며, 미밴드 9 프로는 재전송마다 알림함에 기록될 수 있어요.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.muted
+                        )
+                    }
+                }
+            }
+        }
+
+        Text("알림 테스트", style = MaterialTheme.typography.titleMedium, color = palette.muted)
+        GlassomCard(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!permissionStatus.notificationsEnabled) {
+                    GlassomBadge(
+                        text = "알림 표시 권한이 꺼져 있어 웨어러블로 전달되지 않습니다",
+                        tone = GlassomBadgeTone.Warning
+                    )
+                    GlassomButton(
+                        text = "알림 권한 허용하기",
+                        onClick = { AlarmPermissionHelper.openAppDetails(context) },
+                        variant = GlassomButtonVariant.Primary,
+                        fullWidth = true
+                    )
+                }
+
+                GlassomButton(
+                    text = "1회 알림 테스트",
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onSendSingleWearableTest()
+                    },
+                    enabled = permissionStatus.notificationsEnabled,
+                    variant = GlassomButtonVariant.Default,
+                    fullWidth = true,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.NotificationsActive,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
+
+                GlassomButton(
+                    text = if (wearableTestState.isContinuousRunning) {
+                        "연속 진동 테스트 중지 (${wearableTestState.sentCount}회)"
+                    } else {
+                        "연속 진동 테스트 (${effectiveTestInterval}초 간격)"
+                    },
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                        onToggleContinuousWearableTest(effectiveTestInterval)
+                    },
+                    enabled = permissionStatus.notificationsEnabled,
+                    variant = GlassomButtonVariant.Primary,
+                    fullWidth = true,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (wearableTestState.isContinuousRunning) {
+                                Icons.Outlined.Stop
+                            } else {
+                                Icons.Outlined.Vibration
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
+
+                wearableTestState.statusMessage?.let { status ->
+                    GlassomBadge(
+                        text = status,
+                        tone = if (wearableTestState.wristAcknowledged) {
+                            GlassomBadgeTone.Success
+                        } else {
+                            GlassomBadgeTone.Accent
+                        }
+                    )
+                }
+
+                Text(
+                    text = "폰 화면이 켜진 상태에서 밴드가 울리지 않으면 Galaxy Wearable · Mi Fitness에서 '휴대폰 사용 중에도 알림 표시'를 켜 주세요.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.muted
                 )
             }
         }

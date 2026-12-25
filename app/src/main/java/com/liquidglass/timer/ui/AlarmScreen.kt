@@ -11,10 +11,13 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -22,6 +25,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,16 +39,24 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.StickyNote2
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Checklist
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Snooze
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -55,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -76,15 +89,19 @@ import com.liquidglass.timer.alarm.RestoredAlarmFocus
 import com.liquidglass.timer.ui.components.CenteredText
 import com.liquidglass.timer.ui.components.scrollEdgeBlurFade
 import com.liquidglass.timer.ui.theme.ClockDigits
+import dev.glassomui.GlassOptics
 import dev.glassomui.GlassomBadge
 import dev.glassomui.GlassomBadgeTone
 import dev.glassomui.GlassomButton
 import dev.glassomui.GlassomButtonVariant
 import dev.glassomui.GlassomCard
+import dev.glassomui.GlassomChoicePill
 import dev.glassomui.GlassomIconButton
 import dev.glassomui.GlassomSwitch
 import dev.glassomui.GlassomTokens
+import dev.glassomui.LocalGlassomBackdrop
 import dev.glassomui.LocalGlassomPalette
+import dev.glassomui.glassomPane
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -101,7 +118,15 @@ fun AlarmScreen(
     onCancelSnooze: (Long) -> Unit,
     modifier: Modifier = Modifier,
     restoredHighlightTokens: Map<Long, Long> = emptyMap(),
-    latestRestoredFocus: RestoredAlarmFocus? = null
+    latestRestoredFocus: RestoredAlarmFocus? = null,
+    isSelectionMode: Boolean = false,
+    selectedAlarmIds: Set<Long> = emptySet(),
+    onEnterSelectionMode: (Long?) -> Unit = {},
+    onToggleSelectAlarm: (Long) -> Unit = {},
+    onToggleSelectGroup: (List<Long>) -> Unit = {},
+    onToggleSelectAll: () -> Unit = {},
+    onExitSelectionMode: () -> Unit = {},
+    onDeleteSelected: () -> Unit = {}
 ) {
     val palette = LocalGlassomPalette.current
     val view = LocalView.current
@@ -153,9 +178,9 @@ fun AlarmScreen(
         }
         val listState = rememberLazyListState()
 
-        LaunchedEffect(latestRestoredFocus, sections, missing) {
+        LaunchedEffect(latestRestoredFocus, sections, missing, isSelectionMode) {
             val focus = latestRestoredFocus ?: return@LaunchedEffect
-            var flatIndex = 1 + if (missing.isNotEmpty()) 1 else 0
+            var flatIndex = 1 + if (!isSelectionMode && missing.isNotEmpty()) 1 else 0
             var targetIndex: Int? = null
             for ((group, members) in sections) {
                 if (group != null) flatIndex++
@@ -194,25 +219,51 @@ fun AlarmScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(top = 4.dp, bottom = 10.dp)
         ) {
-            item(key = "next-alarm") {
-                NextAlarmSummaryCard(nextScheduledPair?.first, nextScheduledPair?.second, nowMillis)
-            }
-            if (missing.isNotEmpty()) {
-                item(key = "alarm-permissions") {
-                    GlassomCard(
-                        modifier = Modifier.clip(RoundedCornerShape(GlassomTokens.RadiusDp.CARD_COMPACT.dp))
-                            .clickable(role = Role.Button, onClickLabel = "권한 점검", onClick = onOpenSettingsSheet),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            if (isSelectionMode) {
+                item(key = "selection-header") {
+                    AlarmSelectionHeaderCard(
+                        selectedCount = selectedAlarmIds.size,
+                        totalCount = alarms.size,
+                        onToggleSelectAll = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            onToggleSelectAll()
+                        },
+                        onExit = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            onExitSelectionMode()
+                        }
+                    )
+                }
+            } else {
+                item(key = "next-alarm") {
+                    NextAlarmSummaryCard(
+                        nextAlarm = nextScheduledPair?.first,
+                        nextTriggerMillis = nextScheduledPair?.second,
+                        nowMillis = nowMillis,
+                        canSelectMultiple = alarms.isNotEmpty(),
+                        onStartSelection = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            onEnterSelectionMode(null)
+                        }
+                    )
+                }
+                if (missing.isNotEmpty()) {
+                    item(key = "alarm-permissions") {
+                        GlassomCard(
+                            modifier = Modifier.clip(RoundedCornerShape(GlassomTokens.RadiusDp.CARD_COMPACT.dp))
+                                .clickable(role = Role.Button, onClickLabel = "권한 점검", onClick = onOpenSettingsSheet),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
                         ) {
-                            Icon(Icons.Outlined.Security, missing.joinToString(", "), tint = palette.warning, modifier = Modifier.size(20.dp))
-                            Text("알람 권한 ${missing.size}개 확인", modifier = Modifier.weight(1f),
-                                style = MaterialTheme.typography.labelLarge, color = palette.ink)
-                            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = palette.muted)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Outlined.Security, missing.joinToString(", "), tint = palette.warning, modifier = Modifier.size(20.dp))
+                                Text("알람 권한 ${missing.size}개 확인", modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.labelLarge, color = palette.ink)
+                                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = palette.muted)
+                            }
                         }
                     }
                 }
@@ -235,7 +286,13 @@ fun AlarmScreen(
                         AlarmGroupHeader(
                             group = group,
                             members = members,
+                            isSelectionMode = isSelectionMode,
+                            selectedCount = members.count { it.id in selectedAlarmIds },
                             onToggleGroup = onToggleGroup,
+                            onToggleSelectGroup = {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onToggleSelectGroup(members.map { it.id })
+                            },
                             modifier = Modifier.animateItem(
                                 fadeInSpec = tween(280, easing = FastOutSlowInEasing),
                                 placementSpec = spring(
@@ -248,12 +305,26 @@ fun AlarmScreen(
                     }
                 }
                 items(members, key = { it.id }) { alarm ->
+                    val isSelected = alarm.id in selectedAlarmIds
                     AlarmListCard(
                         alarm = alarm,
+                        isSelectionMode = isSelectionMode,
+                        isSelected = isSelected,
                         restoredHighlightToken = restoredHighlightTokens[alarm.id],
                         onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            onOpenAlarmEditor(alarm, false)
+                            if (isSelectionMode) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onToggleSelectAlarm(alarm.id)
+                            } else {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onOpenAlarmEditor(alarm, false)
+                            }
+                        },
+                        onLongClick = {
+                            if (!isSelectionMode) {
+                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                onEnterSelectionMode(alarm.id)
+                            }
                         },
                         onToggle = { enabled ->
                             view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
@@ -280,44 +351,203 @@ fun AlarmScreen(
             }
         }
 
-        // Primary Add Alarm CTA (solid palette.progress, >= 44dp)
-        GlassomButton(
-            text = "새 알람 추가",
-            onClick = {
-                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                onOpenAlarmEditor(onCreateDraft(), true)
-            },
-            variant = GlassomButtonVariant.Primary,
-            fullWidth = true,
-            modifier = Modifier
-                .height(54.dp)
-                .clip(CircleShape),
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Outlined.Add,
-                    contentDescription = "알람 추가",
-                    modifier = Modifier.size(22.dp)
+        if (isSelectionMode) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                GlassomButton(
+                    text = "취소",
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onExitSelectionMode()
+                    },
+                    variant = GlassomButtonVariant.Default,
+                    modifier = Modifier
+                        .height(54.dp)
+                        .clip(CircleShape)
+                )
+                DangerGlassActionButton(
+                    text = if (selectedAlarmIds.isNotEmpty()) {
+                        "선택 삭제 (${selectedAlarmIds.size})"
+                    } else {
+                        "선택 삭제"
+                    },
+                    enabled = selectedAlarmIds.isNotEmpty(),
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                        onDeleteSelected()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(54.dp)
                 )
             }
-        )
+        } else {
+            // Primary Add Alarm CTA (solid palette.progress, >= 44dp)
+            GlassomButton(
+                text = "새 알람 추가",
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                    onOpenAlarmEditor(onCreateDraft(), true)
+                },
+                variant = GlassomButtonVariant.Primary,
+                fullWidth = true,
+                modifier = Modifier
+                    .height(54.dp)
+                    .clip(CircleShape),
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = "알람 추가",
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            )
+        }
     }
 }
 
 @Composable
-private fun NextAlarmSummaryCard(nextAlarm: AlarmItem?, nextTriggerMillis: Long?, nowMillis: Long) {
+private fun AlarmSelectionHeaderCard(
+    selectedCount: Int,
+    totalCount: Int,
+    onToggleSelectAll: () -> Unit,
+    onExit: () -> Unit
+) {
+    val palette = LocalGlassomPalette.current
+    val allSelected = totalCount > 0 && selectedCount == totalCount
+    GlassomCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (selectedCount > 0) "${selectedCount}개 선택됨" else "삭제할 알람 선택",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = palette.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "삭제 후 되돌리기로 복원 가능",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            GlassomChoicePill(
+                text = if (allSelected) "전체 해제" else "전체 선택",
+                selected = allSelected,
+                compact = true,
+                onClick = onToggleSelectAll,
+                modifier = Modifier.clip(CircleShape)
+            )
+            GlassomIconButton(
+                contentDescription = "선택 모드 닫기",
+                onClick = onExit
+            ) {
+                Icon(Icons.Outlined.Close, contentDescription = "닫기", modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun DangerGlassActionButton(
+    text: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalGlassomPalette.current
+    val backdrop = LocalGlassomBackdrop.current
+    val opticalReady = backdrop != null && !backdrop.reduceTransparency && enabled
+    val fgColor = if (enabled) Color.White else palette.muted
+    val bgModifier = when {
+        opticalReady -> Modifier.glassomPane(
+            radiusDp = GlassomTokens.RadiusDp.PILL.dp,
+            role = GlassOptics.Role.PANE,
+            opacityOverride = 22,
+            includeDarkTint = false,
+            frostLevel = 0.24f,
+            tintColor = palette.danger,
+            tintAlpha = 0.78f
+        )
+        enabled -> Modifier.background(palette.danger, CircleShape)
+        else -> Modifier.background(palette.tonal, CircleShape)
+    }
+    Row(
+        modifier = modifier
+            .defaultMinSize(minHeight = GlassomTokens.SpacingDp.TOUCH_MIN.dp)
+            .then(bgModifier)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CompositionLocalProvider(LocalContentColor provides fgColor) {
+            Icon(
+                imageVector = Icons.Outlined.DeleteOutline,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = text,
+                color = fgColor,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun NextAlarmSummaryCard(
+    nextAlarm: AlarmItem?,
+    nextTriggerMillis: Long?,
+    nowMillis: Long,
+    canSelectMultiple: Boolean,
+    onStartSelection: () -> Unit
+) {
     val palette = LocalGlassomPalette.current
     GlassomCard(contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (nextAlarm == null || nextTriggerMillis == null) {
-                Text("예약된 알람 없음", style = MaterialTheme.typography.titleMedium, color = palette.ink)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("예약된 알람 없음", style = MaterialTheme.typography.titleMedium, color = palette.ink)
+                    if (canSelectMultiple) {
+                        SelectModeEntryPill(onClick = onStartSelection)
+                    }
+                }
                 return@Column
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Outlined.Alarm, null, tint = palette.accent, modifier = Modifier.size(17.dp))
-                Text(
-                    if (nextAlarm.isSnoozed) "다시 알림 예약됨" else "다음 알람",
-                    style = MaterialTheme.typography.labelLarge, color = palette.accent
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Outlined.Alarm, null, tint = palette.accent, modifier = Modifier.size(17.dp))
+                    Text(
+                        if (nextAlarm.isSnoozed) "다시 알림 예약됨" else "다음 알람",
+                        style = MaterialTheme.typography.labelLarge, color = palette.accent
+                    )
+                }
+                if (canSelectMultiple) {
+                    SelectModeEntryPill(onClick = onStartSelection)
+                }
             }
             RemainingAlarmTime(nextTriggerMillis, nowMillis)
             val clock = AlarmScheduleCalculator.formatClockFromEpoch(nextTriggerMillis)
@@ -328,7 +558,53 @@ private fun NextAlarmSummaryCard(nextAlarm: AlarmItem?, nextTriggerMillis: Long?
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (nextAlarm.hasMemo) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.StickyNote2,
+                        contentDescription = null,
+                        tint = palette.accent,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = nextAlarm.memoSingleLine,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.ink.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun SelectModeEntryPill(onClick: () -> Unit) {
+    val palette = LocalGlassomPalette.current
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(palette.tonal)
+            .clickable(role = Role.Button, onClickLabel = "알람 여러 개 선택", onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.Checklist,
+            contentDescription = null,
+            tint = palette.ink,
+            modifier = Modifier.size(15.dp)
+        )
+        Text(
+            text = "선택",
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = palette.ink
+        )
     }
 }
 
@@ -364,16 +640,30 @@ private fun RemainingAlarmTime(triggerMillis: Long, nowMillis: Long) {
 private fun AlarmGroupHeader(
     group: AlarmGroup,
     members: List<AlarmItem>,
+    isSelectionMode: Boolean,
+    selectedCount: Int,
     onToggleGroup: (Long, Boolean) -> Unit,
+    onToggleSelectGroup: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalGlassomPalette.current
     val view = LocalView.current
     val enabledCount = members.count { it.enabled }
     val allEnabled = members.isNotEmpty() && enabledCount == members.size
+    val allSelected = members.isNotEmpty() && selectedCount == members.size
 
     GlassomCard(
-        modifier = modifier,
+        modifier = modifier.then(
+            if (isSelectionMode) {
+                Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onToggleSelectGroup
+                )
+            } else {
+                Modifier
+            }
+        ),
         compact = true,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
     ) {
@@ -391,29 +681,45 @@ private fun AlarmGroupHeader(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${enabledCount}/${members.size}개 켜짐 · 그룹 ${if (allEnabled) "끄기" else "켜기"}",
+                    text = if (isSelectionMode) {
+                        "${selectedCount}/${members.size}개 선택됨 · 탭하여 그룹 ${if (allSelected) "해제" else "선택"}"
+                    } else {
+                        "${enabledCount}/${members.size}개 켜짐 · 그룹 ${if (allEnabled) "끄기" else "켜기"}"
+                    },
                     style = MaterialTheme.typography.labelMedium,
-                    color = palette.muted,
+                    color = if (isSelectionMode && allSelected) palette.accent else palette.muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            GlassomSwitch(
-                checked = allEnabled,
-                onCheckedChange = { enabled ->
-                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                    onToggleGroup(group.id, enabled)
-                }
-            )
+            if (isSelectionMode) {
+                Icon(
+                    imageVector = if (allSelected) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                    contentDescription = if (allSelected) "그룹 선택 해제" else "그룹 전체 선택",
+                    tint = if (allSelected) palette.progress else palette.muted,
+                    modifier = Modifier.size(26.dp)
+                )
+            } else {
+                GlassomSwitch(
+                    checked = allEnabled,
+                    onCheckedChange = { enabled ->
+                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                        onToggleGroup(group.id, enabled)
+                    }
+                )
+            }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun AlarmListCard(
     alarm: AlarmItem,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     onToggle: (Boolean) -> Unit,
     onMore: () -> Unit,
     onCancelSnooze: () -> Unit,
@@ -421,8 +727,8 @@ private fun AlarmListCard(
     restoredHighlightToken: Long? = null
 ) {
     val palette = LocalGlassomPalette.current
-    val contentAlpha = if (alarm.enabled) 1f else 0.55f
-    val isRestoredHighlighted = restoredHighlightToken != null
+    val contentAlpha = if (alarm.enabled || isSelected) 1f else 0.55f
+    val isRestoredHighlighted = restoredHighlightToken != null && !isSelectionMode
 
     val arrivalScale = remember(alarm.id) { Animatable(1f) }
     val glowAlpha = remember(alarm.id) { Animatable(0f) }
@@ -461,10 +767,21 @@ private fun AlarmListCard(
             }
             .drawWithContent {
                 drawContent()
+                val cornerPx = cardRadiusDp.toPx()
+                val cr = CornerRadius(cornerPx, cornerPx)
+                if (isSelectionMode && isSelected) {
+                    drawRoundRect(
+                        color = palette.progress.copy(alpha = 0.14f),
+                        cornerRadius = cr
+                    )
+                    drawRoundRect(
+                        color = palette.progress.copy(alpha = 0.85f),
+                        cornerRadius = cr,
+                        style = Stroke(width = 2.dp.toPx())
+                    )
+                }
                 val glow = glowAlpha.value
                 if (glow > 0.01f) {
-                    val cornerPx = cardRadiusDp.toPx()
-                    val cr = CornerRadius(cornerPx, cornerPx)
                     drawRoundRect(
                         color = palette.progress.copy(alpha = 0.16f * glow),
                         cornerRadius = cr
@@ -481,10 +798,11 @@ private fun AlarmListCard(
                     )
                 }
             }
-            .clickable(
+            .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onClick
+                onClick = onClick,
+                onLongClick = onLongClick
             ),
         compact = true,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
@@ -516,12 +834,26 @@ private fun AlarmListCard(
             }
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val stacked = maxWidth < 275.dp * LocalDensity.current.fontScale
+            val stacked = !isSelectionMode && maxWidth < 275.dp * LocalDensity.current.fontScale
             val actions: @Composable () -> Unit = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    GlassomSwitch(checked = alarm.enabled, onCheckedChange = onToggle)
-                    GlassomIconButton(contentDescription = "알람 더보기", onClick = onMore) {
-                        Icon(Icons.Outlined.MoreHoriz, null, modifier = Modifier.size(22.dp))
+                if (isSelectionMode) {
+                    Box(
+                        modifier = Modifier.size(44.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isSelected) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                            contentDescription = if (isSelected) "선택됨" else "선택 안 됨",
+                            tint = if (isSelected) palette.progress else palette.muted,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        GlassomSwitch(checked = alarm.enabled, onCheckedChange = onToggle)
+                        GlassomIconButton(contentDescription = "알람 더보기", onClick = onMore) {
+                            Icon(Icons.Outlined.MoreHoriz, null, modifier = Modifier.size(22.dp))
+                        }
                     }
                 }
             }
@@ -541,8 +873,12 @@ private fun AlarmListCard(
                     if (!stacked) actions()
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        val repeat = AlarmScheduleCalculator.formatRepeatSummary(alarm.repeatDays)
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        val repeatBase = AlarmScheduleCalculator.formatRepeatSummary(alarm.repeatDays)
+                        val repeat = if (alarm.shouldDeleteAfterRing) "$repeatBase · 울린 후 삭제" else repeatBase
                         Text(
                             text = buildAnnotatedString {
                                 if (alarm.label.isNotBlank()) {
@@ -557,6 +893,26 @@ private fun AlarmListCard(
                             color = palette.muted.copy(alpha = contentAlpha),
                             maxLines = 2, overflow = TextOverflow.Ellipsis
                         )
+                        if (alarm.hasMemo) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.StickyNote2,
+                                    contentDescription = null,
+                                    tint = palette.accent.copy(alpha = contentAlpha),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = alarm.memoSingleLine,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = palette.muted.copy(alpha = contentAlpha),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                     if (stacked) actions()
                 }
@@ -582,7 +938,7 @@ private fun AlarmListCard(
         }
 
         val snoozeUntil = alarm.snoozeUntilEpochMillis
-        if (snoozeUntil != null && snoozeUntil > System.currentTimeMillis()) {
+        if (!isSelectionMode && snoozeUntil != null && snoozeUntil > System.currentTimeMillis()) {
             GlassomButton(
                 text = "${AlarmScheduleCalculator.formatClockFromEpoch(snoozeUntil)} 해제",
                 onClick = onCancelSnooze,

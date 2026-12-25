@@ -264,8 +264,18 @@ private fun RearAlarmRingingScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (alarm.hasMemo) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = alarm.memoSingleLine,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = palette.ink.copy(alpha = 0.82f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(if (alarm.hasMemo) 8.dp else 12.dp))
 
                 if (ringing.isMissionRequiredNow) {
                     Text(

@@ -9,6 +9,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.liquidglass.timer.alert.AlertController
 import com.liquidglass.timer.data.TimerRepository
@@ -20,6 +21,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -39,6 +41,7 @@ class AlarmForegroundService : Service() {
     private var missionQuietJob: Job? = null
     private var deadlineWatchJob: Job? = null
     private var captureWatchdogJob: Job? = null
+    private var wearablePulseJob: Job? = null
 
     private lateinit var notificationManager: NotificationManager
     private lateinit var alertController: AlertController
@@ -47,6 +50,9 @@ class AlarmForegroundService : Service() {
     private var isForegroundStarted: Boolean = false
     private var lastWearableDeadlineNotified: Boolean = false
     private var lastWearableQueuedCount: Int = 0
+    private var wearablePulseEpisodeStartElapsedMs: Long = 0L
+    private var wearablePulseCounter: Int = 0
+    private var wearableLastShownElapsedSec: Long = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -177,6 +183,11 @@ class AlarmForegroundService : Service() {
                     AlarmScheduler.cancelAllForAlarm(this, effect.alarmId)
                 }
 
+                is AlarmRingingCoordinator.Effect.DeleteOneShotAlarm -> {
+                    AlarmRepository.delete(effect.alarmId, synchronous = true)
+                    AlarmScheduler.cancelAllForAlarm(this, effect.alarmId)
+                }
+
                 is AlarmRingingCoordinator.Effect.PersistRuntimeState -> {
                     AlarmRepository.updateRuntimeState(
                         alarmId = effect.alarmId,
@@ -271,12 +282,13 @@ class AlarmForegroundService : Service() {
                     deadlineWatchJob = null
                     captureWatchdogJob?.cancel()
                     captureWatchdogJob = null
+                    stopWearableRingingPulseLoop(clearNotifications = false)
                 }
 
                 is AlarmRingingCoordinator.Effect.SilenceAudioAndVibration -> {
                     soundController.stop()
                     alertController.stopAll()
-                    WearableNotificationBridge.cancelAlarmRingingAlerts(this)
+                    stopWearableRingingPulseLoop(clearNotifications = true)
                 }
 
                 is AlarmRingingCoordinator.Effect.StartRinging -> {
@@ -288,7 +300,7 @@ class AlarmForegroundService : Service() {
                     startForegroundCompat(notification)
                     lastWearableDeadlineNotified = effect.active.isDeadlineReached
                     lastWearableQueuedCount = effect.active.queuedCount
-                    WearableNotificationBridge.postAlarmRingingAlert(this, effect.active)
+                    startWearableRingingPulseLoop(effect.active, resetEpisode = true)
                     startActiveAlertOutput(effect.active.alarm)
 
                     if (effect.launchActivity) {
@@ -313,8 +325,11 @@ class AlarmForegroundService : Service() {
                     val queueGrew = effect.active.queuedCount > lastWearableQueuedCount
                     lastWearableDeadlineNotified = effect.active.isDeadlineReached
                     lastWearableQueuedCount = effect.active.queuedCount
-                    if (escalatedToDeadline || queueGrew) {
-                        WearableNotificationBridge.postAlarmRingingAlert(this, effect.active)
+                    if ((escalatedToDeadline || queueGrew) &&
+                        !coordinator.isCapturingDismiss &&
+                        missionQuietJob?.isActive != true
+                    ) {
+                        startWearableRingingPulseLoop(effect.active, resetEpisode = false)
                     }
                 }
 
@@ -359,9 +374,12 @@ class AlarmForegroundService : Service() {
 
                 is AlarmRingingCoordinator.Effect.ClearActiveAndStopService -> {
                     AlarmRepository.setActiveRinging(null)
-                    WearableNotificationBridge.cancelAlarmRingingAlerts(this)
+                    stopWearableRingingPulseLoop(clearNotifications = true)
                     lastWearableDeadlineNotified = false
                     lastWearableQueuedCount = 0
+                    wearablePulseEpisodeStartElapsedMs = 0L
+                    wearablePulseCounter = 0
+                    wearableLastShownElapsedSec = 0L
                     releaseWakeLock()
                     AlarmWakeLockHolder.releaseHandoff()
                     if (ensureForegroundBeforeStop && !isForegroundStarted) {
@@ -393,19 +411,21 @@ class AlarmForegroundService : Service() {
      * volume & vibration if the user stops interacting for 20 seconds.
      */
     private fun handleMissionQuietPing() {
-        val current = AlarmRepository.activeRinging.value ?: return
+        AlarmRepository.activeRinging.value ?: return
         val now = System.currentTimeMillis()
         coordinator.onMissionActivity(now)
         val quietUntil = now + MISSION_QUIET_WINDOW_MS
 
         soundController.setMissionDucked(true)
         alertController.stopAll()
+        stopWearableRingingPulseLoop(clearNotifications = true)
         AlarmRepository.updateMissionQuietUntil(quietUntil)
 
         missionQuietJob?.cancel()
         missionQuietJob = serviceScope.launch {
             delay(MISSION_QUIET_WINDOW_MS)
-            val stillRinging = AlarmRepository.activeRinging.value ?: return@launch
+            missionQuietJob = null
+            val stillRinging = coordinator.active ?: AlarmRepository.activeRinging.value ?: return@launch
             if (coordinator.isCapturingDismiss) return@launch
             AlarmRepository.updateMissionQuietUntil(null)
             soundController.setMissionDucked(false)
@@ -414,6 +434,123 @@ class AlarmForegroundService : Service() {
                     intensityPercent = stillRinging.alarm.vibrationIntensity,
                     pattern = stillRinging.alarm.vibrationPattern,
                     customTimings = stillRinging.alarm.customVibrationTimings
+                )
+            }
+            startWearableRingingPulseLoop(stillRinging, resetEpisode = false)
+        }
+    }
+
+    private fun stopWearableRingingPulseLoop(clearNotifications: Boolean) {
+        wearablePulseJob?.cancel()
+        wearablePulseJob = null
+        if (clearNotifications) {
+            WearableNotificationBridge.cancelAlarmRingingAlerts(this)
+        }
+    }
+
+    private fun startWearableRingingPulseLoop(
+        initialActive: ActiveRingingAlarm,
+        resetEpisode: Boolean
+    ) {
+        wearablePulseJob?.cancel()
+        wearablePulseJob = null
+        if (!WearableNotificationBridge.isEnabled()) return
+
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (resetEpisode || wearablePulseEpisodeStartElapsedMs == 0L) {
+            wearablePulseEpisodeStartElapsedMs = nowElapsed
+            wearablePulseCounter = 0
+            wearableLastShownElapsedSec = 0L
+        } else {
+            wearablePulseCounter += 1
+        }
+
+        val initialPulseIndex = wearablePulseCounter
+        val initialElapsedMs = if (initialPulseIndex == 0) {
+            0L
+        } else {
+            val rawSec = ((nowElapsed - wearablePulseEpisodeStartElapsedMs) / 1_000L)
+                .coerceAtLeast(initialPulseIndex.toLong())
+            val monotonicSec = maxOf(rawSec, wearableLastShownElapsedSec + 1L)
+            wearableLastShownElapsedSec = monotonicSec
+            monotonicSec * 1_000L
+        }
+
+        WearableNotificationBridge.postAlarmRingingAlert(
+            context = this,
+            active = initialActive,
+            pulseIndex = initialPulseIndex,
+            elapsedMillis = initialElapsedMs,
+            cancelPrior = true
+        )
+
+        if (WearableNotificationBridge.repeatPulseIntervalMs() <= 0L) return
+
+        val episodeAlarmId = initialActive.alarm.id
+        val episodeTriggeredAt = initialActive.triggeredAtMillis
+
+        wearablePulseJob = serviceScope.launch {
+            while (isActive) {
+                val intervalMs = WearableNotificationBridge.repeatPulseIntervalMs()
+                if (intervalMs <= 0L) break
+                val waitBeforeCancelMs = (intervalMs - WearableNotificationBridge.CANCEL_BEFORE_REPOST_GAP_MS)
+                    .coerceAtLeast(500L)
+                delay(waitBeforeCancelMs)
+
+                if (!WearableNotificationBridge.isEnabled()) {
+                    WearableNotificationBridge.cancelAlarmRingingAlerts(this@AlarmForegroundService)
+                    break
+                }
+                if (WearableNotificationBridge.repeatPulseIntervalMs() <= 0L) {
+                    break
+                }
+                val current = coordinator.active
+                if (current == null ||
+                    current.alarm.id != episodeAlarmId ||
+                    current.triggeredAtMillis != episodeTriggeredAt ||
+                    coordinator.isCapturingDismiss ||
+                    missionQuietJob?.isActive == true
+                ) {
+                    break
+                }
+
+                val beforeCancelElapsed = SystemClock.elapsedRealtime()
+                if (WearableNotificationBridge.isMissionPromptGraceActive(beforeCancelElapsed)) {
+                    delay(WearableNotificationBridge.CANCEL_BEFORE_REPOST_GAP_MS)
+                    continue
+                }
+
+                WearableNotificationBridge.cancelAlarmRingingAlerts(this@AlarmForegroundService)
+                delay(WearableNotificationBridge.CANCEL_BEFORE_REPOST_GAP_MS)
+
+                if (!WearableNotificationBridge.isEnabled()) break
+                val latest = coordinator.active
+                if (latest == null ||
+                    latest.alarm.id != episodeAlarmId ||
+                    latest.triggeredAtMillis != episodeTriggeredAt ||
+                    coordinator.isCapturingDismiss ||
+                    missionQuietJob?.isActive == true
+                ) {
+                    break
+                }
+
+                val postElapsed = SystemClock.elapsedRealtime()
+                if (WearableNotificationBridge.isMissionPromptGraceActive(postElapsed)) {
+                    continue
+                }
+
+                wearablePulseCounter += 1
+                val rawSec = ((postElapsed - wearablePulseEpisodeStartElapsedMs) / 1_000L)
+                    .coerceAtLeast(wearablePulseCounter.toLong())
+                val monotonicSec = maxOf(rawSec, wearableLastShownElapsedSec + 1L)
+                wearableLastShownElapsedSec = monotonicSec
+
+                WearableNotificationBridge.postAlarmRingingAlert(
+                    context = this@AlarmForegroundService,
+                    active = latest,
+                    pulseIndex = wearablePulseCounter,
+                    elapsedMillis = monotonicSec * 1_000L,
+                    cancelPrior = false
                 )
             }
         }
@@ -490,9 +627,9 @@ class AlarmForegroundService : Service() {
         missionQuietJob?.cancel()
         deadlineWatchJob?.cancel()
         captureWatchdogJob?.cancel()
+        stopWearableRingingPulseLoop(clearNotifications = true)
         coordinator.clearAll()
         AlarmRepository.setActiveRinging(null)
-        WearableNotificationBridge.cancelAlarmRingingAlerts(this)
         soundController.release()
         alertController.stopAll()
         releaseWakeLock()

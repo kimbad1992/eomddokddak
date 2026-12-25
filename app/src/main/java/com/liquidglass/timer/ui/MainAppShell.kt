@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
@@ -77,6 +78,7 @@ import com.liquidglass.timer.ui.theme.rememberThemeWallpaper
 import com.liquidglass.timer.ui.theme.toGlassomThemeSpec
 import com.liquidglass.timer.update.UpdatePhase
 import com.liquidglass.timer.update.UpdateUiState
+import com.liquidglass.timer.viewmodel.WearableTestUiState
 import dev.glassomui.GlassStyle
 import dev.glassomui.GlassomBackdrop
 import dev.glassomui.GlassomButton
@@ -130,6 +132,11 @@ fun MainAppShell(
     onToggleRearDisplay: () -> Unit,
     modifier: Modifier = Modifier,
     onToggleWearableBridge: (Boolean) -> Unit = {},
+    onSelectWearableRepeatInterval: (Int) -> Unit = {},
+    wearableTestState: WearableTestUiState = WearableTestUiState(),
+    onSendSingleWearableTest: () -> Unit = {},
+    onToggleContinuousWearableTest: (Int) -> Unit = {},
+    onStopWearableTest: () -> Unit = {},
     onStartOrResume: () -> Unit,
     onPause: () -> Unit,
     onReset: () -> Unit,
@@ -141,6 +148,7 @@ fun MainAppShell(
     onToggleAlarm: (Long, Boolean) -> Unit,
     onToggleAlarmGroup: (Long, Boolean) -> Unit,
     onDeleteAlarm: (Long) -> Unit,
+    onDeleteAlarms: (Set<Long>) -> Unit = { ids -> ids.forEach(onDeleteAlarm) },
     undoToastState: AlarmUndoToastState = AlarmUndoToastState(),
     restoredHighlightTokens: Map<Long, Long> = emptyMap(),
     latestRestoredFocus: RestoredAlarmFocus? = null,
@@ -179,6 +187,30 @@ fun MainAppShell(
     var moreAlarmId by remember { mutableStateOf<Long?>(null) }
     val moreAlarm = alarms.firstOrNull { it.id == moreAlarmId }
     var editingAlarm by remember { mutableStateOf<Pair<AlarmItem, Boolean>?>(null) }
+    var alarmSelectionMode by rememberSaveable { mutableStateOf(false) }
+    var selectedAlarmIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+
+    LaunchedEffect(selectedTab) {
+        if (selectedTab != AppTab.ALARM && alarmSelectionMode) {
+            alarmSelectionMode = false
+            selectedAlarmIds = emptySet()
+        }
+    }
+
+    LaunchedEffect(alarms) {
+        if (alarmSelectionMode) {
+            val validIds = alarms.map { it.id }.toSet()
+            if (validIds.isEmpty()) {
+                alarmSelectionMode = false
+                selectedAlarmIds = emptySet()
+            } else {
+                val pruned = selectedAlarmIds.intersect(validIds)
+                if (pruned.size != selectedAlarmIds.size) {
+                    selectedAlarmIds = pruned
+                }
+            }
+        }
+    }
 
     // Sub-sheets hosted at top z-order inside GlassomBackdrop
     var customizerRequest by remember { mutableStateOf<Triple<CustomizerTarget, List<Long>, Int>?>(null) }
@@ -196,7 +228,8 @@ fun MainAppShell(
         showWakeLogSheet ||
         moreAlarm != null ||
         showThemeSheet ||
-        editingAlarm != null
+        editingAlarm != null ||
+        alarmSelectionMode
 
     BackHandler(enabled = anyOverlayOpen) {
         when {
@@ -212,6 +245,10 @@ fun MainAppShell(
             editingAlarm != null -> {
                 onStopAlarmPreview()
                 editingAlarm = null
+            }
+            alarmSelectionMode -> {
+                alarmSelectionMode = false
+                selectedAlarmIds = emptySet()
             }
         }
     }
@@ -425,6 +462,46 @@ fun MainAppShell(
                             permissionStatus = permissionStatus,
                             restoredHighlightTokens = restoredHighlightTokens,
                             latestRestoredFocus = latestRestoredFocus,
+                            isSelectionMode = alarmSelectionMode,
+                            selectedAlarmIds = selectedAlarmIds,
+                            onEnterSelectionMode = { initialId ->
+                                if (alarms.isNotEmpty()) {
+                                    alarmSelectionMode = true
+                                    selectedAlarmIds = if (initialId != null) setOf(initialId) else emptySet()
+                                }
+                            },
+                            onToggleSelectAlarm = { id ->
+                                selectedAlarmIds = if (id in selectedAlarmIds) {
+                                    selectedAlarmIds - id
+                                } else {
+                                    selectedAlarmIds + id
+                                }
+                            },
+                            onToggleSelectGroup = { memberIds ->
+                                val groupSet = memberIds.toSet()
+                                val allSelected = groupSet.isNotEmpty() && groupSet.all { it in selectedAlarmIds }
+                                selectedAlarmIds = if (allSelected) {
+                                    selectedAlarmIds - groupSet
+                                } else {
+                                    selectedAlarmIds + groupSet
+                                }
+                            },
+                            onToggleSelectAll = {
+                                val allIds = alarms.map { it.id }.toSet()
+                                selectedAlarmIds = if (selectedAlarmIds.size == allIds.size) emptySet() else allIds
+                            },
+                            onExitSelectionMode = {
+                                alarmSelectionMode = false
+                                selectedAlarmIds = emptySet()
+                            },
+                            onDeleteSelected = {
+                                val targets = selectedAlarmIds
+                                alarmSelectionMode = false
+                                selectedAlarmIds = emptySet()
+                                if (targets.isNotEmpty()) {
+                                    onDeleteAlarms(targets)
+                                }
+                            },
                             onOpenSettingsSheet = {
                                 permissionsInitially = true
                                 showSettingsSheet = true
@@ -512,6 +589,12 @@ fun MainAppShell(
                     SummaryRow("알람 체험", Icons.Outlined.PlayArrow, showDivider = true) {
                         moreAlarmId = null
                         onTestRingAlarm(moreAlarm)
+                    }
+                    SummaryRow("여러 개 선택", Icons.Outlined.Checklist, showDivider = true) {
+                        val targetId = moreAlarm.id
+                        moreAlarmId = null
+                        alarmSelectionMode = true
+                        selectedAlarmIds = setOf(targetId)
                     }
                     SummaryRow("알람 삭제", Icons.Outlined.DeleteOutline, showDivider = true) {
                         moreAlarmId = null
@@ -644,6 +727,12 @@ fun MainAppShell(
             },
             wearableBridgeEnabled = timerState.wearableBridgeEnabled,
             onToggleWearableBridge = onToggleWearableBridge,
+            wearableRepeatIntervalSeconds = timerState.wearableRepeatIntervalSeconds,
+            onSelectWearableRepeatInterval = onSelectWearableRepeatInterval,
+            wearableTestState = wearableTestState,
+            onSendSingleWearableTest = onSendSingleWearableTest,
+            onToggleContinuousWearableTest = onToggleContinuousWearableTest,
+            onStopWearableTest = onStopWearableTest,
             onRequestCameraPermission = onRequestCameraPermission,
             onToggleAutoUpdate = onToggleAutoUpdate,
             onCheckUpdateNow = onCheckUpdateNow,

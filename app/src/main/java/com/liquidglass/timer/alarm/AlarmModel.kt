@@ -82,12 +82,22 @@ data class AlarmItem(
     val firstTriggeredEpochMillis: Long? = null, // First ring epoch of current snooze episode
     val groupId: Long = 0L, // 0 = ungrouped; otherwise shared with other alarms in the same group
     val groupName: String = "",
-    val scheduledTriggerEpochMillis: Long? = null // Persisted primary trigger epoch for missed-alarm detection
+    val scheduledTriggerEpochMillis: Long? = null, // Persisted primary trigger epoch for missed-alarm detection
+    val deleteAfterRing: Boolean = false, // One-shot only: auto-delete alarm after ringing is dismissed
+    val memo: String = "" // Reminder note displayed when the alarm rings
 ) {
     val isGrouped: Boolean
         get() = groupId != 0L && groupName.isNotBlank()
     val isRepeating: Boolean
         get() = repeatDays.isNotEmpty()
+    val shouldDeleteAfterRing: Boolean
+        get() = deleteAfterRing && !isRepeating
+    val trimmedMemo: String
+        get() = memo.trim()
+    val hasMemo: Boolean
+        get() = trimmedMemo.isNotEmpty()
+    val memoSingleLine: String
+        get() = trimmedMemo.replace(Regex("\\s*\\r?\\n\\s*"), " · ")
 
     val hasCustomSoundClip: Boolean
         get() = soundStartMs > 0L || soundEndMs > 0L
@@ -159,6 +169,7 @@ data class AlarmItem(
 
     companion object {
         const val DEFAULT_SOUND_TITLE = "기본 알람음"
+        const val MAX_MEMO_LENGTH = 200
         val SNOOZE_OPTIONS = listOf(0, 3, 5, 10)
         val MAX_SNOOZE_OPTIONS = listOf(1, 3, 0) // 1회, 3회, 무제한(0)
         val DEADLINE_OFFSET_OPTIONS = listOf(10, 15, 20, 30)
