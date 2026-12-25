@@ -35,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -61,6 +62,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.glassomui.GlassomBadge
+import dev.glassomui.GlassomBadgeTone
 import dev.glassomui.GlassomButton
 import dev.glassomui.GlassomButtonVariant
 import dev.glassomui.GlassomCard
@@ -325,7 +328,7 @@ fun LiquidDurationPicker(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         InlineNumericTimeBox(
-                            label = "시간 (0~23)",
+                            label = "시간",
                             value = hourField,
                             maxValue = 23,
                             focusRequester = hourFocus,
@@ -362,7 +365,7 @@ fun LiquidDurationPicker(
                         )
 
                         InlineNumericTimeBox(
-                            label = "분 (0~59)",
+                            label = "분",
                             value = minuteField,
                             maxValue = 59,
                             focusRequester = minuteFocus,
@@ -399,7 +402,7 @@ fun LiquidDurationPicker(
                         )
 
                         InlineNumericTimeBox(
-                            label = "초 (0~59)",
+                            label = "초",
                             value = secondField,
                             maxValue = 59,
                             focusRequester = secondFocus,
@@ -423,6 +426,12 @@ fun LiquidDurationPicker(
                             modifier = Modifier.weight(1f)
                         )
                     }
+
+                    Text(
+                        text = "두 자리 입력 시 다음 칸으로 자동 이동",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                        color = palette.muted.copy(alpha = 0.82f)
+                    )
                 }
             }
         }
@@ -440,6 +449,7 @@ fun LiquidHourMinutePicker(
     minute: Int,
     onHourChange: (Int) -> Unit,
     onMinuteChange: (Int) -> Unit,
+    onKeyboardModeChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalGlassomPalette.current
@@ -448,6 +458,14 @@ fun LiquidHourMinutePicker(
 
     var isKeyboardMode by remember { mutableStateOf(false) }
     var focusTarget by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(isKeyboardMode) {
+        onKeyboardModeChange(isKeyboardMode)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { onKeyboardModeChange(false) }
+    }
 
     var hourField by remember {
         mutableStateOf(TextFieldValue(TimeInputParser.formatTwoDigits(hour), TextRange(2)))
@@ -530,7 +548,7 @@ fun LiquidHourMinutePicker(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         CircularWheelColumn(
-                            label = if (hour < 12) "시 (오전)" else "시 (오후)",
+                            label = "시",
                             range = 0..23,
                             value = hour,
                             onValueChange = onHourChange,
@@ -586,18 +604,24 @@ fun LiquidHourMinutePicker(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.Outlined.Keyboard,
                             contentDescription = null,
                             tint = palette.accent,
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "알람 시각 입력 ($periodText)",
+                            text = "시각 입력",
                             style = MaterialTheme.typography.titleMedium,
                             color = palette.ink
+                        )
+                        GlassomBadge(
+                            text = periodText,
+                            tone = GlassomBadgeTone.Accent
                         )
                     }
                     GlassomButton(
@@ -620,7 +644,7 @@ fun LiquidHourMinutePicker(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     InlineNumericTimeBox(
-                        label = if (hour < 12) "시 (0~23 · 오전)" else "시 (0~23 · 오후)",
+                        label = "시",
                         value = hourField,
                         maxValue = 23,
                         focusRequester = hourFocus,
@@ -657,7 +681,7 @@ fun LiquidHourMinutePicker(
                     )
 
                     InlineNumericTimeBox(
-                        label = "분 (0~59)",
+                        label = "분",
                         value = minuteField,
                         maxValue = 59,
                         focusRequester = minuteFocus,
@@ -681,6 +705,12 @@ fun LiquidHourMinutePicker(
                         modifier = Modifier.weight(1f)
                     )
                 }
+
+                Text(
+                    text = "24시간제 표기 · 두 자리 입력 시 자동 이동",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                    color = palette.muted.copy(alpha = 0.82f)
+                )
             }
         }
     }
