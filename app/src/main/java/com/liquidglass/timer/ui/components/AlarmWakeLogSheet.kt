@@ -6,6 +6,7 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -83,6 +85,7 @@ fun AlarmWakeLogSheet(
     GlassomSheet(
         visible = visible,
         title = "알람 기상 로그",
+        maxHeightFraction = 0.58f,
         onDismiss = onDismiss,
         closeIcon = {
             Icon(
@@ -90,6 +93,30 @@ fun AlarmWakeLogSheet(
                 contentDescription = "닫기",
                 modifier = Modifier.size(22.dp)
             )
+        },
+        footer = if (logs.isNotEmpty()) {
+            {
+                GlassomButton(
+                    text = "로그 전체 삭제",
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                        expandedPhotoLog = null
+                        onClearAllLogs()
+                    },
+                    variant = GlassomButtonVariant.Default,
+                    fullWidth = true,
+                    modifier = Modifier.clip(CircleShape),
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = "전체 삭제",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
+            }
+        } else {
+            null
         }
     ) {
         // Camera Permission Prompt Strip when not granted
@@ -196,17 +223,31 @@ fun AlarmWakeLogSheet(
             }
             val onTimeCount = remember(logs) { logs.count { it.isOnTime } }
 
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            val summaryScroll = rememberScrollState()
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScrollEdgeBlurFade(
+                        scrollState = summaryScroll,
+                        startFadeWidth = 18.dp,
+                        endFadeWidth = 24.dp,
+                        maxBlur = 2.5.dp
+                    )
             ) {
-                GlassomBadge(text = "총 ${logs.size}건", tone = GlassomBadgeTone.Accent)
-                GlassomBadge(text = "정시 기상 ${onTimeCount}회", tone = GlassomBadgeTone.Success)
-                GlassomBadge(
-                    text = "평균 지연 ${avgDelayMin}분",
-                    tone = if (avgDelayMin == 0) GlassomBadgeTone.Neutral else GlassomBadgeTone.Warning
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(summaryScroll),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    GlassomBadge(text = "총 ${logs.size}건", tone = GlassomBadgeTone.Accent)
+                    GlassomBadge(text = "정시 기상 ${onTimeCount}회", tone = GlassomBadgeTone.Success)
+                    GlassomBadge(
+                        text = "평균 지연 ${avgDelayMin}분",
+                        tone = if (avgDelayMin == 0) GlassomBadgeTone.Neutral else GlassomBadgeTone.Warning
+                    )
+                }
             }
 
             logs.forEachIndexed { index, entry ->
@@ -227,27 +268,6 @@ fun AlarmWakeLogSheet(
                     }
                 )
             }
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            GlassomButton(
-                text = "로그 전체 삭제",
-                onClick = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                    expandedPhotoLog = null
-                    onClearAllLogs()
-                },
-                variant = GlassomButtonVariant.Default,
-                fullWidth = true,
-                modifier = Modifier.clip(CircleShape),
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Outlined.DeleteOutline,
-                        contentDescription = "전체 삭제",
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            )
         }
     }
 }
@@ -308,11 +328,19 @@ private fun WakeLogEntryRow(
                 overflow = TextOverflow.Ellipsis
             )
 
+            val datePart = AlarmLogCalculator.formatLogDate(entry.dismissedTimeMillis)
+            val scheduledPart = AlarmScheduleCalculator.formatClockFromEpoch(entry.scheduledTimeMillis)
+            val customLabel = entry.alarmLabel.takeIf { it.isNotBlank() && !it.endsWith(" 알람") }
+            val metaLine = if (customLabel != null) {
+                "$datePart · 예정 $scheduledPart · $customLabel"
+            } else {
+                "$datePart · 예정 $scheduledPart"
+            }
             Text(
-                text = "${AlarmLogCalculator.formatLogDate(entry.dismissedTimeMillis)} · 예정 ${AlarmScheduleCalculator.formatClockFromEpoch(entry.scheduledTimeMillis)} · ${entry.alarmLabel}",
+                text = metaLine,
                 style = MaterialTheme.typography.labelMedium,
                 color = palette.muted,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
 

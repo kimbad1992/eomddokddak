@@ -13,6 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalTime
 
@@ -23,6 +24,8 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
     private val soundPreview = AlarmSoundController(appContext)
     private var previewJob: Job? = null
     private var toastJob: Job? = null
+    private var undoExpireJob: Job? = null
+    private var highlightSequence: Long = 0L
 
     val alarms: StateFlow<List<AlarmItem>> = AlarmRepository.alarms
     val activeRinging: StateFlow<ActiveRingingAlarm?> = AlarmRepository.activeRinging
@@ -34,8 +37,14 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
-    private val _lastDeleted = MutableStateFlow<AlarmItem?>(null)
-    val lastDeleted: StateFlow<AlarmItem?> = _lastDeleted.asStateFlow()
+    private val _undoToastState = MutableStateFlow(AlarmUndoToastState())
+    val undoToastState: StateFlow<AlarmUndoToastState> = _undoToastState.asStateFlow()
+
+    private val _restoredHighlightTokens = MutableStateFlow<Map<Long, Long>>(emptyMap())
+    val restoredHighlightTokens: StateFlow<Map<Long, Long>> = _restoredHighlightTokens.asStateFlow()
+
+    private val _latestRestoredFocus = MutableStateFlow<RestoredAlarmFocus?>(null)
+    val latestRestoredFocus: StateFlow<RestoredAlarmFocus?> = _latestRestoredFocus.asStateFlow()
 
     init {
         AlarmRepository.initialize(appContext)
@@ -43,7 +52,18 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun createNewDraft(): AlarmItem {
-        val suggested = LocalTime.now().plusMinutes(10)
+        var suggested = LocalTime.now().plusMinutes(10)
+        val existingOneShots = AlarmRepository.alarms.value
+            .filter { it.repeatDays.isEmpty() }
+            .map { it.hour to it.minute }
+            .toSet()
+        for (step in 0 until 60) {
+            val candidate = suggested.plusMinutes(step.toLong())
+            if ((candidate.hour to candidate.minute) !in existingOneShots) {
+                suggested = candidate
+                break
+            }
+        }
         val timerState = TimerRepository.state.value
         return AlarmItem(
             id = AlarmRepository.nextId(appContext),
@@ -68,11 +88,17 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveAlarm(draft: AlarmItem) {
         stopPreview()
+        val conflict = AlarmConflictDetector.findTimeConflict(draft, AlarmRepository.alarms.value)
+        if (conflict != null && conflict.kind == AlarmConflictKind.EXACT_DUPLICATE) {
+            showBanner(AlarmConflictDetector.formatConflictSummary(conflict))
+            return
+        }
         val normalized = resolveGroup(draft).copy(
             enabled = true,
             snoozeUntilEpochMillis = null
         )
         AlarmRepository.upsert(normalized)
+        _undoToastState.update { it.removeById(normalized.id) }
         pruneUnusedMediaAsync()
         AlarmScheduler.cancelSnooze(appContext, normalized.id)
         cancelSnoozeNotification(normalized.id)
@@ -129,9 +155,13 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
                 showBanner("그룹 알람 ${updated.size}개가 켜졌습니다")
             }
         } else {
+            val activeId = AlarmRepository.activeRinging.value?.alarm?.id
             for (alarm in updated) {
                 AlarmScheduler.cancelAllForAlarm(appContext, alarm.id)
                 cancelSnoozeNotification(alarm.id)
+                if (activeId == alarm.id) {
+                    AlarmForegroundService.sendAction(appContext, AlarmForegroundService.ACTION_DISMISS, alarm.id)
+                }
             }
             showBanner("그룹 알람 ${updated.size}개가 꺼졌습니다")
         }
@@ -148,32 +178,99 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             AlarmScheduler.cancelAllForAlarm(appContext, alarmId)
             cancelSnoozeNotification(alarmId)
+            if (AlarmRepository.activeRinging.value?.alarm?.id == alarmId) {
+                AlarmForegroundService.sendAction(appContext, AlarmForegroundService.ACTION_DISMISS, alarmId)
+            }
             showBanner("알람이 꺼졌습니다")
         }
     }
 
     fun deleteAlarm(alarmId: Long) {
-        _lastDeleted.value = AlarmRepository.alarms.value.firstOrNull { it.id == alarmId }
+        val deleted = AlarmRepository.alarms.value.firstOrNull { it.id == alarmId }
         AlarmScheduler.cancelAllForAlarm(appContext, alarmId)
         cancelSnoozeNotification(alarmId)
+        if (AlarmRepository.activeRinging.value?.alarm?.id == alarmId) {
+            AlarmForegroundService.sendAction(appContext, AlarmForegroundService.ACTION_DISMISS, alarmId)
+        }
         AlarmRepository.delete(alarmId)
+        if (deleted != null) {
+            _restoredHighlightTokens.update { it - alarmId }
+            _undoToastState.update { it.push(deleted) }
+            scheduleUndoTimeout()
+        }
         pruneUnusedMediaAsync()
-        showBanner("알람이 삭제되었습니다")
     }
 
-    /** Restores the most recently deleted alarm (undo), rescheduling it if enabled. */
+    /** Restores the most recently deleted alarm from the multi-undo stack, rescheduling if enabled. */
     fun restoreDeleted() {
-        val deleted = _lastDeleted.value ?: return
-        _lastDeleted.value = null
-        AlarmRepository.upsert(deleted)
-        if (deleted.enabled) {
-            AlarmScheduler.schedulePrimary(appContext, deleted)
+        val (restored, nextState) = _undoToastState.value.popLatest()
+        if (restored == null) return
+        _undoToastState.value = nextState
+        AlarmRepository.upsert(restored)
+        if (restored.enabled) {
+            AlarmScheduler.schedulePrimary(appContext, restored)
         }
-        showBanner("알람이 복원되었습니다")
+        markAlarmsRestored(listOf(restored))
+        if (nextState.isVisible) {
+            scheduleUndoTimeout()
+        } else {
+            undoExpireJob?.cancel()
+            undoExpireJob = null
+        }
+    }
+
+    /** Restores every deleted alarm currently held in the multi-undo stack. */
+    fun restoreAllDeleted() {
+        val (restoredList, nextState) = _undoToastState.value.popAll()
+        if (restoredList.isEmpty()) return
+        _undoToastState.value = nextState
+        undoExpireJob?.cancel()
+        undoExpireJob = null
+        for (alarm in restoredList) {
+            AlarmRepository.upsert(alarm)
+            if (alarm.enabled) {
+                AlarmScheduler.schedulePrimary(appContext, alarm)
+            }
+        }
+        markAlarmsRestored(restoredList)
     }
 
     fun dismissDeleted() {
-        _lastDeleted.value = null
+        undoExpireJob?.cancel()
+        undoExpireJob = null
+        _undoToastState.update { it.clear() }
+        pruneUnusedMediaAsync()
+    }
+
+    private fun scheduleUndoTimeout() {
+        undoExpireJob?.cancel()
+        val timeoutMs = _undoToastState.value.durationMillis
+        undoExpireJob = viewModelScope.launch {
+            delay(timeoutMs)
+            dismissDeleted()
+        }
+    }
+
+    private fun markAlarmsRestored(restoredAlarms: List<AlarmItem>) {
+        if (restoredAlarms.isEmpty()) return
+        val newTokens = restoredAlarms.associate { alarm ->
+            highlightSequence += 1L
+            alarm.id to highlightSequence
+        }
+        _restoredHighlightTokens.update { it + newTokens }
+        val focusAlarm = restoredAlarms.first()
+        _latestRestoredFocus.value = RestoredAlarmFocus(
+            alarmId = focusAlarm.id,
+            token = newTokens.getValue(focusAlarm.id)
+        )
+        newTokens.forEach { (id, token) ->
+            viewModelScope.launch {
+                delay(RESTORE_HIGHLIGHT_DURATION_MS)
+                _restoredHighlightTokens.update { current ->
+                    if (current[id] == token) current - id else current
+                }
+            }
+        }
     }
 
     fun testRingAlarm(alarm: AlarmItem) {
@@ -239,7 +336,9 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun pruneUnusedMediaAsync() {
-        val referenced = AlarmRepository.alarms.value.mapNotNull { it.soundUri }.toSet()
+        val activeUris = AlarmRepository.alarms.value.mapNotNull { it.soundUri }
+        val undoUris = _undoToastState.value.deletedAlarms.mapNotNull { it.soundUri }
+        val referenced = (activeUris + undoUris).toSet()
         viewModelScope.launch(Dispatchers.IO) {
             AlarmMediaHelper.pruneUnusedMediaFiles(appContext, referenced)
         }
@@ -296,7 +395,13 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         stopPreview()
+        soundPreview.release()
         toastJob?.cancel()
+        undoExpireJob?.cancel()
         super.onCleared()
+    }
+
+    companion object {
+        private const val RESTORE_HIGHLIGHT_DURATION_MS = 2_600L
     }
 }

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
@@ -48,6 +49,7 @@ import com.liquidglass.timer.model.TimerUiState
 import com.liquidglass.timer.model.VibrationPattern
 import com.liquidglass.timer.ui.components.LiquidDurationPicker
 import com.liquidglass.timer.ui.components.LiquidTimerDial
+import com.liquidglass.timer.ui.components.scrollEdgeBlurFade
 import dev.glassomui.GlassomButton
 import dev.glassomui.GlassomButtonVariant
 import dev.glassomui.GlassomCard
@@ -79,15 +81,23 @@ fun TimerTabContent(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
+    val listState = rememberLazyListState()
 
     Column(
         modifier = modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .scrollEdgeBlurFade(
+                    lazyListState = listState,
+                    topFadeHeight = 28.dp,
+                    bottomFadeHeight = 32.dp,
+                    maxBlur = 4.dp
+                ),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(vertical = 4.dp)

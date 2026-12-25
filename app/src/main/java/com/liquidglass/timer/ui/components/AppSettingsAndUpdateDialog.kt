@@ -4,18 +4,16 @@ import android.content.Intent
 import android.net.Uri
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Close
@@ -28,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -54,7 +53,6 @@ import java.util.Locale
  * 1. Alarm, Background Wake & Front-Camera Verification Permission Diagnostics
  * 2. GitHub Releases (`kimbad1992/eomddokddak`) Auto-Update Check, Download & Install
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppSettingsAndUpdateSheet(
     visible: Boolean,
@@ -74,6 +72,7 @@ fun AppSettingsAndUpdateSheet(
     GlassomSheet(
         visible = visible,
         title = "권한 점검 · 자동 업데이트",
+        maxHeightFraction = 0.58f,
         onDismiss = onDismiss,
         closeIcon = {
             Icon(
@@ -81,25 +80,70 @@ fun AppSettingsAndUpdateSheet(
                 contentDescription = "닫기",
                 modifier = Modifier.size(22.dp)
             )
+        },
+        footer = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                GlassomButton(
+                    text = "업데이트 확인",
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onCheckUpdateNow()
+                    },
+                    enabled = updateState.phase != UpdatePhase.CHECKING && updateState.phase != UpdatePhase.DOWNLOADING,
+                    variant = GlassomButtonVariant.Default,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(CircleShape),
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = "업데이트 확인",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
+
+                GlassomButton(
+                    text = "릴리즈",
+                    onClick = {
+                        val url = updateState.availableRelease?.htmlUrl
+                            ?: "https://github.com/${AppUpdateManager.REPO_OWNER}/${AppUpdateManager.REPO_NAME}/releases"
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    },
+                    variant = GlassomButtonVariant.Default,
+                    modifier = Modifier.clip(CircleShape),
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                            contentDescription = "GitHub 릴리즈 열기",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
+            }
         }
     ) {
-        Box(modifier = Modifier.heightIn(max = 520.dp)) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
         // Section 1: Alarm, Background Wake & Camera Permissions
         Text(
-            text = "알람 · 백그라운드 · 기상 촬영 권한",
+            text = "필수 권한 점검",
             style = MaterialTheme.typography.titleMedium,
-            color = palette.ink
+            color = palette.ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
 
         PermissionRowItem(
-            title = "잠금화면 전체 화면 알람",
-            subtitle = "화면 꺼짐·잠금 상태에서 즉시 알람 화면 표시",
+            title = "잠금화면 알람",
+            subtitle = "잠금·꺼짐 상태에서 알람 화면 표시",
             granted = permissionStatus.fullScreenIntentGranted,
             showDivider = false,
             onAction = { AlarmPermissionHelper.openFullScreenIntentSettings(context) }
@@ -107,23 +151,23 @@ fun AppSettingsAndUpdateSheet(
 
         PermissionRowItem(
             title = "다른 앱 위에 표시",
-            subtitle = "다른 앱 사용 중에도 알람/미션 화면 최상단 표시",
+            subtitle = "앱 사용 중에도 알람 화면 최상단 표시",
             granted = permissionStatus.overlayGranted,
             showDivider = true,
             onAction = { AlarmPermissionHelper.openOverlaySettings(context) }
         )
 
         PermissionRowItem(
-            title = "배터리 최적화 제외 (백그라운드 깨우기)",
-            subtitle = "장시간 절전(Doze) 중에도 정시 알람·진동 보장",
+            title = "배터리 최적화 제외",
+            subtitle = "절전 상태에서도 정시 알람·진동 보장",
             granted = permissionStatus.batteryOptimizationIgnored,
             showDivider = true,
             onAction = { AlarmPermissionHelper.openBatteryOptimizationSettings(context) }
         )
 
         PermissionRowItem(
-            title = "전면 카메라 (알람 해제 인증 촬영)",
-            subtitle = "알람을 끈 사람을 전면 카메라로 촬영해 기상 로그에 저장",
+            title = "전면 카메라 촬영",
+            subtitle = "해제 시 기상 인증 사진 자동 저장",
             granted = permissionStatus.cameraGranted,
             showDivider = true,
             onAction = {
@@ -137,34 +181,42 @@ fun AppSettingsAndUpdateSheet(
 
         PermissionRowItem(
             title = "알 수 없는 앱 설치",
-            subtitle = "GitHub 릴리즈 새 버전 APK 자동 업데이트 설치",
+            subtitle = "GitHub 새 버전 APK 자동 설치",
             granted = permissionStatus.installPackagesGranted,
             showDivider = true,
             onAction = { AlarmPermissionHelper.openUnknownAppSourcesSettings(context) }
         )
 
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        val extraPermScroll = rememberScrollState()
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScrollEdgeBlurFade(extraPermScroll)
         ) {
-            if (permissionStatus.isXiaomiHyperOs) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(extraPermScroll),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (permissionStatus.isXiaomiHyperOs) {
+                    GlassomButton(
+                        text = "HyperOS 팝업 권한",
+                        onClick = { AlarmPermissionHelper.openHyperOsPopupPermissions(context) },
+                        variant = GlassomButtonVariant.Default
+                    )
+                    GlassomButton(
+                        text = "HyperOS 자동 시작",
+                        onClick = { AlarmPermissionHelper.openHyperOsAutostartSettings(context) },
+                        variant = GlassomButtonVariant.Default
+                    )
+                }
                 GlassomButton(
-                    text = "HyperOS 팝업 권한",
-                    onClick = { AlarmPermissionHelper.openHyperOsPopupPermissions(context) },
-                    variant = GlassomButtonVariant.Default
-                )
-                GlassomButton(
-                    text = "HyperOS 자동 시작",
-                    onClick = { AlarmPermissionHelper.openHyperOsAutostartSettings(context) },
+                    text = "앱 상세 권한",
+                    onClick = { AlarmPermissionHelper.openAppDetails(context) },
                     variant = GlassomButtonVariant.Default
                 )
             }
-            GlassomButton(
-                text = "앱 상세 권한",
-                onClick = { AlarmPermissionHelper.openAppDetails(context) },
-                variant = GlassomButtonVariant.Default
-            )
         }
 
         Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(palette.border))
@@ -172,7 +224,7 @@ fun AppSettingsAndUpdateSheet(
         // Section 2: GitHub Releases Auto-Update
         GlassomRow(
             label = "GitHub 자동 업데이트",
-            subtitle = "v${updateState.currentVersion} · ${AppUpdateManager.REPO_OWNER}/${AppUpdateManager.REPO_NAME}",
+            subtitle = "v${updateState.currentVersion} · ${AppUpdateManager.REPO_NAME}",
             trailing = {
                 GlassomSwitch(
                     checked = updateState.autoCheckEnabled,
@@ -273,54 +325,6 @@ fun AppSettingsAndUpdateSheet(
                     text = updateState.message ?: "업데이트 확인에 실패했습니다.",
                     tone = GlassomBadgeTone.Danger
                 )
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            GlassomButton(
-                text = "업데이트 확인",
-                onClick = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    onCheckUpdateNow()
-                },
-                enabled = updateState.phase != UpdatePhase.CHECKING && updateState.phase != UpdatePhase.DOWNLOADING,
-                variant = GlassomButtonVariant.Default,
-                modifier = Modifier.weight(1f),
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Outlined.Refresh,
-                        contentDescription = "업데이트 확인",
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            )
-
-            GlassomButton(
-                text = "릴리즈",
-                onClick = {
-                    val url = updateState.availableRelease?.htmlUrl
-                        ?: "https://github.com/${AppUpdateManager.REPO_OWNER}/${AppUpdateManager.REPO_NAME}/releases"
-                    runCatching {
-                        context.startActivity(
-                            Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                    }
-                },
-                variant = GlassomButtonVariant.Default,
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                        contentDescription = "GitHub 릴리즈 열기",
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            )
-        }
             }
         }
     }

@@ -126,6 +126,17 @@ public final class GlassomScene {
         }
     }
 
+    /** Draw the graded backdrop at a specified opacity (0..1) for smooth theme crossfades. */
+    public void drawBackdrop(Canvas canvas, float alpha) {
+        if (backdropBitmap != null && !backdropBitmap.isRecycled()) {
+            int a = Math.max(0, Math.min(255, Math.round(alpha * 255f)));
+            if (a <= 0) return;
+            backdropPaint.setAlpha(a);
+            canvas.drawBitmap(backdropBitmap, 0f, 0f, backdropPaint);
+            backdropPaint.setAlpha(255);
+        }
+    }
+
     /**
      * Optional subtle inset dark-mode legibility wash (keeps outer 1.5dp TIR rim razor-bright).
      * Mirrors Web optics.md readability wash (#07152A in dark mode, 0 in normal light mode).

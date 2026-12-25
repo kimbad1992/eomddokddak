@@ -198,7 +198,8 @@ class AlarmStore(context: Context) {
 
     fun nextId(): Long {
         val current = prefs.getLong(KEY_NEXT_ID, 100L)
-        val next = current + 1L
+        val maxExisting = loadAll().maxOfOrNull { it.id } ?: 100L
+        val next = maxOf(current, maxExisting) + 1L
         prefs.edit().putLong(KEY_NEXT_ID, next).apply()
         return next
     }

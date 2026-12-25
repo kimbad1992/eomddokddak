@@ -2,6 +2,7 @@ package com.liquidglass.timer.alarm
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
@@ -11,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -22,10 +24,12 @@ import kotlinx.coroutines.launch
  */
 class AlarmSoundController(context: Context) {
     private val appContext = context.applicationContext
+    private val audioManager: AudioManager? = appContext.getSystemService(AudioManager::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private var mediaPlayer: MediaPlayer? = null
     private var toneGenerator: ToneGenerator? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
     private var fadeJob: Job? = null
     private var loopMonitorJob: Job? = null
 
@@ -106,6 +110,36 @@ class AlarmSoundController(context: Context) {
             }
         }
         toneGenerator = null
+        abandonAlarmAudioFocus()
+    }
+
+    @Synchronized
+    fun release() {
+        stop()
+        scope.cancel()
+    }
+
+    private fun requestAlarmAudioFocus() {
+        val manager = audioManager ?: return
+        abandonAlarmAudioFocus()
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build()
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+            .setAudioAttributes(attrs)
+            .build()
+        runCatching {
+            manager.requestAudioFocus(request)
+            audioFocusRequest = request
+        }
+    }
+
+    private fun abandonAlarmAudioFocus() {
+        val manager = audioManager ?: return
+        val existing = audioFocusRequest ?: return
+        audioFocusRequest = null
+        runCatching { manager.abandonAudioFocusRequest(existing) }
     }
 
     private sealed interface AudioCandidate {
@@ -136,8 +170,11 @@ class AlarmSoundController(context: Context) {
             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)?.let { add(AudioCandidate.ExternalUri(it)) }
         }
 
+        requestAlarmAudioFocus()
+
         for ((index, candidate) in candidates.withIndex()) {
             val isPrimary = index == 0
+            var createdPlayer: MediaPlayer? = null
             try {
                 val player = MediaPlayer().apply {
                     setAudioAttributes(
@@ -163,6 +200,7 @@ class AlarmSoundController(context: Context) {
                     }
                     prepare()
                 }
+                createdPlayer = player
 
                 val durationMs = player.duration.toLong().coerceAtLeast(0L)
                 val useSegmentClip = isPrimary &&
@@ -201,6 +239,7 @@ class AlarmSoundController(context: Context) {
 
                 player.start()
                 mediaPlayer = player
+                createdPlayer = null
 
                 if (gentleFadeIn) {
                     startVolumeRamp(player)
@@ -210,7 +249,10 @@ class AlarmSoundController(context: Context) {
                 }
                 return
             } catch (_: Exception) {
+                runCatching { createdPlayer?.release() }
+                createdPlayer = null
                 stop()
+                requestAlarmAudioFocus()
             }
         }
 

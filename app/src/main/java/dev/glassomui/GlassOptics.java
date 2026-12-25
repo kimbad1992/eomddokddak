@@ -103,7 +103,9 @@ public final class GlassOptics {
                 return;
             }
             if (nested) return;
-            paint.setColor(Color.argb(Math.round(255f * amount), 251, 251, 254));
+            paint.setColor(darkInk
+                ? Color.argb(Math.round(255f * amount), 251, 251, 254)
+                : Color.argb(Math.round(255f * amount), 20, 38, 63));
         }
         canvas.drawRoundRect(bounds, r, r, paint);
         paint.setShader(null);
@@ -128,8 +130,9 @@ public final class GlassOptics {
         // Clean accessible fallback for API <33, software canvas, or reduced transparency
         final float cy = bounds.centerY();
         final float halfThumb = 24f * density;
-        final float left = bounds.left + halfThumb;
-        final float right = Math.max(left + 1f, bounds.right - halfThumb);
+        final float shadowPad = 8f * density;
+        final float left = bounds.left + halfThumb + shadowPad;
+        final float right = Math.max(left + 1f, bounds.right - halfThumb - shadowPad);
         final float at = left + (right - left) * v;
         final float railR = 3.1f * density;
         paint.setColor(darkMode ? 0x4AEEF5FF : 0x380D2B4A);
@@ -428,8 +431,11 @@ public final class GlassOptics {
                         }
                     }
 
+                    // Keep dark-mode panes legible even at high opacity (50..100%) by shifting
+                    // from airy crystal glaze at low veil toward deep smoked glass at high veil.
+                    float darkSmoke = max(frostLevel * 0.72, smoothstep(0.25, 0.80, veil) * 0.88);
                     float3 veilCol = darkMode > 0.5
-                        ? mix(float3(0.984, 0.984, 0.996), float3(0.11, 0.17, 0.29), frostLevel * 0.72)
+                        ? mix(float3(0.984, 0.984, 0.996), float3(0.09, 0.15, 0.26), darkSmoke)
                         : float3(0.980, 0.988, 1.000);
                     rgb = mix(scene, veilCol, veil) + light;
 
@@ -525,8 +531,9 @@ public final class GlassOptics {
                 float2 sz = bounds.zw / density;
                 float cy = sz.y * 0.5;
                 float2 h = float2(24.0, 15.8);
-                float left = h.x;
-                float right = max(left + 1.0, sz.x - h.x);
+                float padX = 8.0;
+                float left = h.x + padX;
+                float right = max(left + 1.0, sz.x - h.x - padX);
                 float at = mix(left, right, value);
                 float2 thumb = float2(at, cy);
                 float2 a = p - thumb;

@@ -783,6 +783,7 @@ fun NfcTagRegisterSheet(
     visible: Boolean,
     initialUid: String?,
     initialName: String,
+    scrimAlphaScale: Float = 1f,
     onSave: (uid: String?, name: String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -811,6 +812,8 @@ fun NfcTagRegisterSheet(
     GlassomSheet(
         visible = visible,
         title = "NFC 태그 등록",
+        maxHeightFraction = 0.62f,
+        scrimAlphaScale = scrimAlphaScale,
         onDismiss = onDismiss,
         closeIcon = {
             Icon(
@@ -818,6 +821,27 @@ fun NfcTagRegisterSheet(
                 contentDescription = "닫기",
                 modifier = Modifier.size(22.dp)
             )
+        },
+        footer = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                GlassomButton(
+                    text = "아무 태그 허용",
+                    onClick = { onSave(null, "") },
+                    variant = GlassomButtonVariant.Default,
+                    modifier = Modifier.weight(1f)
+                )
+
+                GlassomButton(
+                    text = "태그 저장",
+                    onClick = { onSave(scannedUid, tagName.trim()) },
+                    enabled = scannedUid != null,
+                    variant = GlassomButtonVariant.Primary,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     ) {
         Column(
@@ -868,26 +892,6 @@ fun NfcTagRegisterSheet(
                 placeholder = "태그 별명 (예: 화장실 거울, 현관문)",
                 onGlassSurface = false
             )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                GlassomButton(
-                    text = "아무 태그 허용",
-                    onClick = { onSave(null, "") },
-                    variant = GlassomButtonVariant.Default,
-                    modifier = Modifier.weight(1f)
-                )
-
-                GlassomButton(
-                    text = "태그 저장",
-                    onClick = { onSave(scannedUid, tagName.trim()) },
-                    enabled = scannedUid != null,
-                    variant = GlassomButtonVariant.Primary,
-                    modifier = Modifier.weight(1f)
-                )
-            }
         }
     }
 }

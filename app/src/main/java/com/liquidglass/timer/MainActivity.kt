@@ -63,7 +63,9 @@ class MainActivity : ComponentActivity() {
             val activeRinging by alarmViewModel.activeRinging.collectAsStateWithLifecycle()
             val alarmBanner by alarmViewModel.statusBanner.collectAsStateWithLifecycle()
             val isAlarmPreviewing by alarmViewModel.isPreviewing.collectAsStateWithLifecycle()
-            val lastDeletedAlarm by alarmViewModel.lastDeleted.collectAsStateWithLifecycle()
+            val undoToastState by alarmViewModel.undoToastState.collectAsStateWithLifecycle()
+            val restoredHighlightTokens by alarmViewModel.restoredHighlightTokens.collectAsStateWithLifecycle()
+            val latestRestoredFocus by alarmViewModel.latestRestoredFocus.collectAsStateWithLifecycle()
             val updateState by updateViewModel.uiState.collectAsStateWithLifecycle()
 
             var permissionStatus by remember {
@@ -143,8 +145,11 @@ class MainActivity : ComponentActivity() {
                     onToggleAlarm = alarmViewModel::toggleAlarm,
                     onToggleAlarmGroup = alarmViewModel::setGroupEnabled,
                     onDeleteAlarm = alarmViewModel::deleteAlarm,
-                    lastDeletedAlarm = lastDeletedAlarm,
+                    undoToastState = undoToastState,
+                    restoredHighlightTokens = restoredHighlightTokens,
+                    latestRestoredFocus = latestRestoredFocus,
                     onRestoreDeletedAlarm = alarmViewModel::restoreDeleted,
+                    onRestoreAllDeletedAlarms = alarmViewModel::restoreAllDeleted,
                     onDismissDeletedAlarm = alarmViewModel::dismissDeleted,
                     onCancelAlarmSnooze = alarmViewModel::cancelSnooze,
                     onTestRingAlarm = alarmViewModel::testRingAlarm,

@@ -3,14 +3,19 @@ package dev.glassomui
 import android.graphics.Bitmap
 import android.graphics.RectF
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -32,6 +37,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -53,6 +59,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +70,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -80,10 +88,13 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -181,15 +192,79 @@ data class GlassomPalette(
 
 @Stable
 class GlassomBackdropState(
-    val optics: GlassOptics,
-    val scene: GlassomScene,
+    private val density: Float,
 ) {
+    private val opticsSlots = arrayOf(GlassOptics(density), GlassOptics(density))
+    private var activeSlot = 0
+
+    var optics by mutableStateOf(opticsSlots[0])
+        internal set
+    var scene by mutableStateOf(GlassomScene(density))
+        internal set
+    var previousOptics by mutableStateOf<GlassOptics?>(null)
+        internal set
+    var previousScene by mutableStateOf<GlassomScene?>(null)
+        internal set
+    var previousDarkTheme by mutableStateOf(true)
+        internal set
+    var previousReduceTransparency by mutableStateOf(false)
+        internal set
+    var transitionProgress by mutableFloatStateOf(1f)
+        internal set
+
     var darkTheme by mutableStateOf(true)
     var opacityPercent by mutableIntStateOf(GlassomTokens.Optics.APP_OPACITY)
     var highContrast by mutableStateOf(false)
     var reduceTransparency by mutableStateOf(false)
     var rootOrigin by mutableStateOf(Offset.Zero)
     var sceneRevision by mutableIntStateOf(0)
+
+    internal fun createEmptyScene(): GlassomScene = GlassomScene(density)
+
+    internal fun promoteNextScene(
+        nextScene: GlassomScene,
+        nextDarkTheme: Boolean,
+        nextReduceTransparency: Boolean,
+        animate: Boolean,
+    ) {
+        val nextSlot = 1 - activeSlot
+        val nextOptics = opticsSlots[nextSlot]
+        nextScene.bindTo(nextOptics)
+        if (animate && scene.isReady) {
+            previousScene?.release()
+            previousScene = scene
+            previousOptics = optics
+            previousDarkTheme = darkTheme
+            previousReduceTransparency = reduceTransparency
+            transitionProgress = 0f
+        } else {
+            previousScene?.release()
+            previousScene = null
+            previousOptics = null
+            scene.release()
+            transitionProgress = 1f
+        }
+        activeSlot = nextSlot
+        optics = nextOptics
+        scene = nextScene
+        darkTheme = nextDarkTheme
+        reduceTransparency = nextReduceTransparency
+        sceneRevision++
+    }
+
+    internal fun finishTransition() {
+        transitionProgress = 1f
+        previousScene?.release()
+        previousScene = null
+        previousOptics = null
+    }
+
+    internal fun releaseAll() {
+        previousScene?.release()
+        previousScene = null
+        previousOptics = null
+        scene.release()
+    }
 }
 
 val LocalGlassomPalette = compositionLocalOf { GlassomPalette.of(darkTheme = true) }
@@ -197,9 +272,56 @@ val LocalGlassomBackdrop = compositionLocalOf<GlassomBackdropState?> { null }
 /** Automatic glass nesting depth: 0 = Layer 1 crystal clear, 1+ = Layer 2 top-most frosted elevation. */
 val LocalGlassomLayerDepth = compositionLocalOf { 0 }
 
+@Composable
+private fun rememberAnimatedGlassomPalette(
+    darkTheme: Boolean,
+    brand: GlassomBrandSlots,
+): GlassomPalette {
+    val target = remember(darkTheme, brand) { GlassomPalette.of(darkTheme, brand) }
+    val spec = remember { tween<Color>(durationMillis = 420, easing = FastOutSlowInEasing) }
+
+    val ink by animateColorAsState(target.ink, spec, label = "gp_ink")
+    val muted by animateColorAsState(target.muted, spec, label = "gp_muted")
+    val accent by animateColorAsState(target.accent, spec, label = "gp_accent")
+    val progress by animateColorAsState(target.progress, spec, label = "gp_progress")
+    val success by animateColorAsState(target.success, spec, label = "gp_success")
+    val warning by animateColorAsState(target.warning, spec, label = "gp_warning")
+    val danger by animateColorAsState(target.danger, spec, label = "gp_danger")
+    val highlight by animateColorAsState(target.highlight, spec, label = "gp_highlight")
+    val tonal by animateColorAsState(target.tonal, spec, label = "gp_tonal")
+    val border by animateColorAsState(target.border, spec, label = "gp_border")
+    val paper by animateColorAsState(target.paper, spec, label = "gp_paper")
+    val pageInk by animateColorAsState(target.pageInk, spec, label = "gp_pageInk")
+    val backdrop by animateColorAsState(target.backdrop, spec, label = "gp_backdrop")
+    val chart1 by animateColorAsState(target.chart1, spec, label = "gp_chart1")
+    val chart2 by animateColorAsState(target.chart2, spec, label = "gp_chart2")
+    val chart3 by animateColorAsState(target.chart3, spec, label = "gp_chart3")
+
+    return GlassomPalette(
+        isDark = darkTheme,
+        ink = ink,
+        muted = muted,
+        accent = accent,
+        progress = progress,
+        success = success,
+        warning = warning,
+        danger = danger,
+        highlight = highlight,
+        tonal = tonal,
+        border = border,
+        paper = paper,
+        pageInk = pageInk,
+        backdrop = backdrop,
+        chart1 = chart1,
+        chart2 = chart2,
+        chart3 = chart3,
+    )
+}
+
 /**
  * Root backdrop container that renders the graded optical scene and automatically supplies live
- * AGSL refraction to every descendant GlassomUI component.
+ * AGSL refraction to every descendant GlassomUI component, with smooth synchronized crossfade
+ * transitions whenever the theme, wallpaper, or optical preset changes.
  */
 @Composable
 fun GlassomBackdrop(
@@ -214,34 +336,59 @@ fun GlassomBackdrop(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val density = LocalDensity.current.density
-    val state = remember(density) {
-        GlassomBackdropState(GlassOptics(density), GlassomScene(density))
-    }
+    val state = remember(density) { GlassomBackdropState(density) }
     var sizePx by remember { mutableStateOf(Pair(0, 0)) }
+    var lastBuiltSize by remember { mutableStateOf(Pair(0, 0)) }
+    val transitionAnim = remember { Animatable(1f) }
 
-    state.darkTheme = darkTheme
     state.opacityPercent = opacityPercent.coerceIn(0, 100)
     state.highContrast = highContrast
-    state.reduceTransparency = reduceTransparency
+    if (state.sceneRevision == 0) {
+        state.darkTheme = darkTheme
+        state.reduceTransparency = reduceTransparency
+    }
 
-    LaunchedEffect(sizePx, darkTheme, wallpaper, preset) {
+    LaunchedEffect(sizePx, darkTheme, wallpaper, preset, reduceTransparency) {
         val (w, h) = sizePx
-        if (w > 0 && h > 0) {
+        if (w <= 0 || h <= 0) return@LaunchedEffect
+
+        val isResize = lastBuiltSize != Pair(0, 0) && lastBuiltSize != sizePx
+        val shouldAnimate = state.sceneRevision > 0 && !isResize
+        val nextScene = state.createEmptyScene()
+
+        withContext(Dispatchers.Default) {
             if (wallpaper != null && !wallpaper.isRecycled) {
-                state.scene.buildFromBitmap(w, h, wallpaper, !darkTheme)
+                nextScene.buildFromBitmap(w, h, wallpaper, !darkTheme)
             } else {
-                state.scene.buildPreset(w, h, preset, !darkTheme)
+                nextScene.buildPreset(w, h, preset, !darkTheme)
             }
-            state.scene.bindTo(state.optics)
-            state.sceneRevision++
+        }
+
+        lastBuiltSize = sizePx
+        state.promoteNextScene(
+            nextScene = nextScene,
+            nextDarkTheme = darkTheme,
+            nextReduceTransparency = reduceTransparency,
+            animate = shouldAnimate,
+        )
+
+        if (shouldAnimate) {
+            transitionAnim.snapTo(0f)
+            transitionAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 460, easing = FastOutSlowInEasing),
+            ) {
+                state.transitionProgress = value
+            }
+            state.finishTransition()
         }
     }
 
     DisposableEffect(state) {
-        onDispose { state.scene.release() }
+        onDispose { state.releaseAll() }
     }
 
-    val palette = remember(darkTheme, brand) { GlassomPalette.of(darkTheme, brand) }
+    val palette = rememberAnimatedGlassomPalette(darkTheme = darkTheme, brand = brand)
 
     CompositionLocalProvider(
         LocalGlassomPalette provides palette,
@@ -258,8 +405,16 @@ fun GlassomBackdrop(
                 .drawBehind {
                     @Suppress("UNUSED_VARIABLE")
                     val rev = state.sceneRevision
+                    val progress = state.transitionProgress
+                    val prev = state.previousScene
                     drawIntoCanvas { canvas ->
-                        state.scene.drawBackdrop(canvas.nativeCanvas)
+                        val nc = canvas.nativeCanvas
+                        if (prev != null && prev.isReady && progress < 0.999f) {
+                            prev.drawBackdrop(nc)
+                            state.scene.drawBackdrop(nc, progress)
+                        } else {
+                            state.scene.drawBackdrop(nc)
+                        }
                     }
                 },
             content = content,
@@ -310,28 +465,73 @@ fun Modifier.glassomPane(
                 state.opacityPercent
             }
 
+            val progress = state.transitionProgress
+            val prevOptics = state.previousOptics
+            val prevScene = state.previousScene
+            val isCrossfading = prevOptics != null && prevScene != null && prevScene.isReady && progress < 0.999f
+            val needsReadabilityTint = includeDarkTint && resolvedFrost < 0.25f && tintAlpha <= 0.001f &&
+                role != GlassOptics.Role.SELECTION && role != GlassOptics.Role.KNOB
+
             drawIntoCanvas { canvas ->
                 val nc = canvas.nativeCanvas
                 nc.save()
                 // Translate back to backdrop root coordinates so GlassOptics samples exact pixels
                 nc.translate(-ox, -oy)
-                state.optics.draw(
-                    nc,
-                    rect,
-                    radPx,
-                    op,
-                    resolvedFrost,
-                    tintColor.toArgb(),
-                    tintAlpha,
-                    role,
-                    state.highContrast,
-                    state.reduceTransparency,
-                    !state.darkTheme,
-                )
-                if (includeDarkTint && resolvedFrost < 0.25f && tintAlpha <= 0.001f &&
-                    role != GlassOptics.Role.SELECTION && role != GlassOptics.Role.KNOB
-                ) {
-                    state.scene.drawReadabilityTint(nc, rect, radPx, op, state.highContrast)
+                if (isCrossfading) {
+                    prevOptics!!.draw(
+                        nc,
+                        rect,
+                        radPx,
+                        op,
+                        resolvedFrost,
+                        tintColor.toArgb(),
+                        tintAlpha,
+                        role,
+                        state.highContrast,
+                        state.previousReduceTransparency,
+                        !state.previousDarkTheme,
+                    )
+                    if (needsReadabilityTint) {
+                        prevScene!!.drawReadabilityTint(nc, rect, radPx, op, state.highContrast)
+                    }
+                    val alphaInt = (progress * 255f).roundToInt().coerceIn(0, 255)
+                    if (alphaInt > 0) {
+                        val layerId = nc.saveLayerAlpha(rect, alphaInt)
+                        state.optics.draw(
+                            nc,
+                            rect,
+                            radPx,
+                            op,
+                            resolvedFrost,
+                            tintColor.toArgb(),
+                            tintAlpha,
+                            role,
+                            state.highContrast,
+                            state.reduceTransparency,
+                            !state.darkTheme,
+                        )
+                        if (needsReadabilityTint) {
+                            state.scene.drawReadabilityTint(nc, rect, radPx, op, state.highContrast)
+                        }
+                        nc.restoreToCount(layerId)
+                    }
+                } else {
+                    state.optics.draw(
+                        nc,
+                        rect,
+                        radPx,
+                        op,
+                        resolvedFrost,
+                        tintColor.toArgb(),
+                        tintAlpha,
+                        role,
+                        state.highContrast,
+                        state.reduceTransparency,
+                        !state.darkTheme,
+                    )
+                    if (needsReadabilityTint) {
+                        state.scene.drawReadabilityTint(nc, rect, radPx, op, state.highContrast)
+                    }
                 }
                 nc.restore()
             }
@@ -825,20 +1025,26 @@ fun GlassomSlider(
     val rowMod = if (glassBarContainer) {
         modifier
             .fillMaxWidth()
-            .height(54.dp)
+            .height(56.dp)
             .glassomPane(radiusDp = GlassomTokens.RadiusDp.PILL.dp, role = GlassOptics.Role.PANE, frostLevel = 0f)
             .clip(CircleShape)
             .padding(horizontal = 18.dp)
     } else {
-        modifier.fillMaxWidth().height(48.dp)
+        modifier.fillMaxWidth().height(52.dp)
     }
 
     Row(
         modifier = rowMod,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(text = label, color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            text = label,
+            color = palette.ink,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
         GlassomPrismSliderTrack(
             fraction = fraction,
             accentColor = palette.progress,
@@ -846,14 +1052,16 @@ fun GlassomSlider(
             onFractionChange = { f ->
                 onValueChange(valueRange.start + f * (valueRange.endInclusive - valueRange.start))
             },
-            modifier = Modifier.weight(1f).height(46.dp),
+            modifier = Modifier.weight(1f).height(52.dp),
         )
         Text(
             text = valueLabel,
             color = palette.ink,
             fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.defaultMinSize(minWidth = 42.dp),
+            maxLines = 1,
+            textAlign = TextAlign.End,
+            modifier = Modifier.defaultMinSize(minWidth = 48.dp),
         )
     }
 }
@@ -879,17 +1087,17 @@ private fun GlassomPrismSliderTrack(
             }
             .pointerInput(onFractionChange) {
                 detectTapGestures { pos ->
-                    val knobW = 48f * density
-                    val span = (size.width - knobW).coerceAtLeast(1f)
-                    onFractionChange(((pos.x - knobW * 0.5f) / span).coerceIn(0f, 1f))
+                    val inset = 32f * density
+                    val span = (size.width - inset * 2f).coerceAtLeast(1f)
+                    onFractionChange(((pos.x - inset) / span).coerceIn(0f, 1f))
                 }
             }
             .pointerInput(onFractionChange) {
                 detectHorizontalDragGestures { change, _ ->
                     change.consume()
-                    val knobW = 48f * density
-                    val span = (size.width - knobW).coerceAtLeast(1f)
-                    onFractionChange(((change.position.x - knobW * 0.5f) / span).coerceIn(0f, 1f))
+                    val inset = 32f * density
+                    val span = (size.width - inset * 2f).coerceAtLeast(1f)
+                    onFractionChange(((change.position.x - inset) / span).coerceIn(0f, 1f))
                 }
             },
     ) {
@@ -1020,8 +1228,13 @@ fun GlassomInputPill(
 
 /**
  * Official Layer-2 Top-Most Overlapping Frosted Modal Sheet (.xg-sheet):
- * Automatically elevates opacity (+22%, e.g. 22% -> 44%) and activates silky 9.5dp frosted glass
- * ONLY on this top-most overlapping sheet while keeping underlying Layer 1 cards crystal-clear.
+ * - Automatically elevates opacity (+22%, e.g. 22% -> 44%) and activates silky 9.5dp frosted glass
+ *   ONLY on this top-most overlapping sheet while keeping underlying Layer 1 cards crystal-clear.
+ * - Full-screen scrim fades smoothly in place (never slides vertically) while only the centered
+ *   sheet glides in/out.
+ * - Caps total height to [maxHeightFraction] of the usable viewport so large sheets stay compact
+ *   and centered, with progressive top/bottom blur-fade on the scrollable body and an optional
+ *   pinned [footer] bar that stays fixed while scrolling.
  */
 @Composable
 fun GlassomSheet(
@@ -1029,6 +1242,11 @@ fun GlassomSheet(
     title: String,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    maxHeightFraction: Float = 0.62f,
+    scrimAlphaScale: Float = 1f,
+    scrollState: ScrollState = rememberScrollState(),
+    headerSubContent: (@Composable ColumnScope.() -> Unit)? = null,
+    footer: (@Composable ColumnScope.() -> Unit)? = null,
     closeIcon: @Composable () -> Unit = { Text("✕", fontSize = 18.sp, fontWeight = FontWeight.Bold) },
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -1036,16 +1254,19 @@ fun GlassomSheet(
     val backdrop = LocalGlassomBackdrop.current
     val sheetOpacity = ((backdrop?.opacityPercent ?: GlassomTokens.Optics.APP_OPACITY) +
         GlassomTokens.Optics.LAYER2_OPACITY_BOOST).coerceAtMost(84)
+    val baseScrim = Color(GlassomTokens.Scrim.SHEET_BACKDROP)
+    val scrimColor = baseScrim.copy(alpha = (baseScrim.alpha * scrimAlphaScale.coerceIn(0f, 1f)))
+
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn() + slideInVertically(initialOffsetY = { it / 6 }),
-        exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 6 }),
+        enter = fadeIn(animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)),
+        exit = fadeOut(animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing)),
         modifier = modifier.fillMaxSize(),
     ) {
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(GlassomTokens.Scrim.SHEET_BACKDROP))
+                .background(scrimColor)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -1053,14 +1274,45 @@ fun GlassomSheet(
                 )
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 20.dp),
+                .imePadding()
+                .padding(horizontal = 16.dp, vertical = 16.dp),
             contentAlignment = Alignment.Center,
         ) {
+            val targetMax = maxHeight * maxHeightFraction.coerceIn(0.35f, 0.92f)
+            val maxSheetHeight = targetMax
+                .coerceAtLeast(300.dp.coerceAtMost(maxHeight))
+                .coerceAtMost(maxHeight)
             val radius = GlassomTokens.RadiusDp.SHEET.dp
+            val softHairline = remember(palette.border) {
+                Brush.horizontalGradient(
+                    0.00f to Color.Transparent,
+                    0.10f to palette.border.copy(alpha = 0.55f),
+                    0.90f to palette.border.copy(alpha = 0.55f),
+                    1.00f to Color.Transparent,
+                )
+            }
+
+            LaunchedEffect(visible) {
+                if (visible) scrollState.scrollTo(0)
+            }
+
             CompositionLocalProvider(LocalGlassomLayerDepth provides 1) {
                 Column(
                     modifier = Modifier
+                        .animateEnterExit(
+                            enter = fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)) +
+                                slideInVertically(
+                                    initialOffsetY = { (it * 0.08f).roundToInt() },
+                                    animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+                                ),
+                            exit = fadeOut(tween(durationMillis = 140, easing = FastOutSlowInEasing)) +
+                                slideOutVertically(
+                                    targetOffsetY = { (it * 0.06f).roundToInt() },
+                                    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                                ),
+                        )
                         .fillMaxWidth()
+                        .heightIn(max = maxSheetHeight)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -1074,8 +1326,7 @@ fun GlassomSheet(
                             frostLevel = GlassomTokens.Optics.LAYER2_FROST_STRENGTH,
                         )
                         .clip(RoundedCornerShape(radius))
-                        .padding(GlassomTokens.SpacingDp.CARD_PAD.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1087,6 +1338,9 @@ fun GlassomSheet(
                             color = palette.ink,
                             fontSize = GlassomTokens.TypographySp.TITLE.sp,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 10.dp),
                         )
                         GlassomIconButton(
                             contentDescription = "닫기",
@@ -1095,12 +1349,58 @@ fun GlassomSheet(
                             icon = closeIcon,
                         )
                     }
-                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(palette.border))
-                    Column(
-                        modifier = Modifier.verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                        content = content,
+
+                    if (headerSubContent != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            content = headerSubContent,
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(softHairline),
                     )
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .fillMaxWidth()
+                            .glassomScrollEdgeFade(
+                                scrollState = scrollState,
+                                topFadeHeight = 28.dp,
+                                bottomFadeHeight = 34.dp,
+                                maxBlur = 4.5.dp,
+                            ),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(scrollState)
+                                .padding(top = 10.dp, bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            content = content,
+                        )
+                    }
+
+                    if (footer != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(softHairline),
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            content = footer,
+                        )
+                    }
                 }
             }
         }
@@ -1114,6 +1414,8 @@ fun GlassomRow(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     showDivider: Boolean = false,
+    labelMaxLines: Int = 1,
+    subtitleMaxLines: Int = 1,
     trailing: @Composable () -> Unit,
 ) {
     val palette = LocalGlassomPalette.current
@@ -1126,10 +1428,28 @@ fun GlassomRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                Text(text = label, color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Column(
+                modifier = Modifier.weight(1f).padding(end = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = label,
+                    color = palette.ink,
+                    fontSize = 15.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = labelMaxLines,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 if (subtitle != null) {
-                    Text(text = subtitle, color = palette.muted, fontSize = 13.sp)
+                    Text(
+                        text = subtitle,
+                        color = palette.muted,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        maxLines = subtitleMaxLines,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
             trailing()

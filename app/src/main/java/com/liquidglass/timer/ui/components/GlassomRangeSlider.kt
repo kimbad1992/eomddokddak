@@ -86,11 +86,12 @@ fun GlassomRangeSlider(
 
     val knobWidthDp = 44f
     val knobHeightDp = 30f
+    val shadowPadDp = 6f
 
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .height(50.dp)
             .onGloballyPositioned { coords ->
                 if (state != null) {
                     trackOrigin = coords.positionInRoot() - state.rootOrigin
@@ -99,13 +100,13 @@ fun GlassomRangeSlider(
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 detectTapGestures { pos ->
-                    val knobW = knobWidthDp * density
-                    val spanPx = (size.width - knobW).coerceAtLeast(1f)
+                    val inset = (knobWidthDp * 0.5f + shadowPadDp) * density
+                    val spanPx = (size.width - inset * 2f).coerceAtLeast(1f)
                     val rangeLen = (currentRange.endInclusive - currentRange.start).coerceAtLeast(1e-5f)
-                    val sX = knobW * 0.5f + spanPx * ((currentStart - currentRange.start) / rangeLen)
-                    val eX = knobW * 0.5f + spanPx * ((currentEnd - currentRange.start) / rangeLen)
+                    val sX = inset + spanPx * ((currentStart - currentRange.start) / rangeLen)
+                    val eX = inset + spanPx * ((currentEnd - currentRange.start) / rangeLen)
                     val picked = if (abs(pos.x - sX) <= abs(pos.x - eX)) 1 else 2
-                    val f = ((pos.x - knobW * 0.5f) / spanPx).coerceIn(0f, 1f)
+                    val f = ((pos.x - inset) / spanPx).coerceIn(0f, 1f)
                     val v = currentRange.start + f * rangeLen
                     val safeMin = currentMinSpan.coerceIn(0f, rangeLen)
                     if (picked == 1) {
@@ -119,11 +120,11 @@ fun GlassomRangeSlider(
                 if (!enabled) return@pointerInput
                 detectHorizontalDragGestures(
                     onDragStart = { pos ->
-                        val knobW = knobWidthDp * density
-                        val spanPx = (size.width - knobW).coerceAtLeast(1f)
+                        val inset = (knobWidthDp * 0.5f + shadowPadDp) * density
+                        val spanPx = (size.width - inset * 2f).coerceAtLeast(1f)
                         val rangeLen = (currentRange.endInclusive - currentRange.start).coerceAtLeast(1e-5f)
-                        val sX = knobW * 0.5f + spanPx * ((currentStart - currentRange.start) / rangeLen)
-                        val eX = knobW * 0.5f + spanPx * ((currentEnd - currentRange.start) / rangeLen)
+                        val sX = inset + spanPx * ((currentStart - currentRange.start) / rangeLen)
+                        val eX = inset + spanPx * ((currentEnd - currentRange.start) / rangeLen)
                         activeThumb = if (abs(pos.x - sX) <= abs(pos.x - eX)) 1 else 2
                     },
                     onDragEnd = { activeThumb = 0 },
@@ -131,10 +132,10 @@ fun GlassomRangeSlider(
                     onHorizontalDrag = { change, _ ->
                         change.consume()
                         if (activeThumb == 0) return@detectHorizontalDragGestures
-                        val knobW = knobWidthDp * density
-                        val spanPx = (size.width - knobW).coerceAtLeast(1f)
+                        val inset = (knobWidthDp * 0.5f + shadowPadDp) * density
+                        val spanPx = (size.width - inset * 2f).coerceAtLeast(1f)
                         val rangeLen = (currentRange.endInclusive - currentRange.start).coerceAtLeast(1e-5f)
-                        val f = ((change.position.x - knobW * 0.5f) / spanPx).coerceIn(0f, 1f)
+                        val f = ((change.position.x - inset) / spanPx).coerceIn(0f, 1f)
                         val v = currentRange.start + f * rangeLen
                         val safeMin = currentMinSpan.coerceIn(0f, rangeLen)
                         if (activeThumb == 1) {
@@ -152,10 +153,11 @@ fun GlassomRangeSlider(
         val sceneRev = state?.sceneRevision ?: 0
         val knobW = knobWidthDp * density
         val knobH = knobHeightDp * density
+        val padPx = shadowPadDp * density
         val trackH = GlassomTokens.Optics.SLIDER_TRACK_DP * density
         val cy = h * 0.5f
-        val startX = knobW * 0.5f
-        val endX = (w - knobW * 0.5f).coerceAtLeast(startX + 1f)
+        val startX = knobW * 0.5f + padPx
+        val endX = (w - knobW * 0.5f - padPx).coerceAtLeast(startX + 1f)
         val segStartX = startX + (endX - startX) * startFraction
         val segEndX = startX + (endX - startX) * endFraction
 
@@ -201,11 +203,11 @@ fun GlassomRangeSlider(
             trackPaint.color = progressColorArgb
             nc.drawRoundRect(segStartX, cy - trackH * 0.5f, segEndX.coerceAtLeast(segStartX + trackH), cy + trackH * 0.5f, trackH * 0.5f, trackH * 0.5f, trackPaint)
 
-            val sKx = (segStartX - knobW * 0.5f).coerceIn(0f, (w - knobW).coerceAtLeast(0f))
+            val sKx = (segStartX - knobW * 0.5f).coerceIn(padPx, (w - knobW - padPx).coerceAtLeast(padPx))
             startKnobRect.set(sKx, cy - knobH * 0.5f, sKx + knobW, cy + knobH * 0.5f)
             knobOptics.draw(nc, startKnobRect, 0f, op, GlassOptics.Role.KNOB, hc, rt, darkInk)
 
-            val eKx = (segEndX - knobW * 0.5f).coerceIn(0f, (w - knobW).coerceAtLeast(0f))
+            val eKx = (segEndX - knobW * 0.5f).coerceIn(padPx, (w - knobW - padPx).coerceAtLeast(padPx))
             endKnobRect.set(eKx, cy - knobH * 0.5f, eKx + knobW, cy + knobH * 0.5f)
             knobOptics.draw(nc, endKnobRect, 0f, op, GlassOptics.Role.KNOB, hc, rt, darkInk)
         }
