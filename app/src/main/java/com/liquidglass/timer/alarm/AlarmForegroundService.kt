@@ -47,6 +47,13 @@ class AlarmForegroundService : Service() {
 
     private var activeAlarmId: Long = -1L
     private var activeIsTest: Boolean = false
+    private val pendingTriggers = ArrayDeque<PendingAlarmTrigger>()
+
+    private data class PendingAlarmTrigger(
+        val alarmId: Long,
+        val isSnooze: Boolean,
+        val isDeadlineFlag: Boolean
+    )
 
     override fun onCreate() {
         super.onCreate()
@@ -107,9 +114,42 @@ class AlarmForegroundService : Service() {
         isTest: Boolean
     ) {
         val loaded = AlarmRepository.getById(alarmId)
-        if (loaded == null) {
-            stopSelfSafely()
+        if (loaded == null || (!isTest && !loaded.enabled)) {
+            if (activeAlarmId == -1L) {
+                // Must call startForeground before stopping when started via startForegroundService
+                startForegroundCompat(buildCleanupNotification())
+                stopSelfSafely()
+            }
             return
+        }
+
+        // Prevent simultaneous / overlapping triggers from clobbering an active ringing alarm or mission
+        if (activeAlarmId != -1L) {
+            if (alarmId == activeAlarmId && isTest == activeIsTest) {
+                return
+            }
+            if (isTest && !activeIsTest) {
+                // Never let a test ring interrupt a real ringing alarm
+                return
+            }
+            if (!isTest && !activeIsTest) {
+                // Queue the overlapping real alarm so it rings cleanly once the active alarm finishes
+                if (pendingTriggers.none { it.alarmId == alarmId }) {
+                    pendingTriggers.addLast(
+                        PendingAlarmTrigger(
+                            alarmId = alarmId,
+                            isSnooze = isSnooze,
+                            isDeadlineFlag = isDeadlineFlag
+                        )
+                    )
+                }
+                return
+            }
+            // A real alarm preempts a test simulation cleanly
+            autoSilenceJob?.cancel()
+            missionQuietJob?.cancel()
+            soundController.stop()
+            alertController.stopAll()
         }
 
         missionQuietJob?.cancel()
@@ -140,7 +180,12 @@ class AlarmForegroundService : Service() {
             ) ?: loaded
 
             if (updated.isRepeating && updated.enabled && !isSnooze) {
-                AlarmScheduler.schedulePrimary(this, updated)
+                // Skip past the current firing minute so early AlarmManager jitter never double-fires
+                AlarmScheduler.schedulePrimary(
+                    context = this,
+                    alarm = updated,
+                    minTriggerAfterMillis = now + 61_000L
+                )
             }
             updated
         }
@@ -251,15 +296,28 @@ class AlarmForegroundService : Service() {
         dismissedViaEmergency: Boolean = false,
         providedLogId: Long = -1L
     ) {
+        val activeSnapshot = AlarmRepository.activeRinging.value
+        // Ignore duplicate dismiss actions after the alarm was already dismissed (prevents duplicate wake logs)
+        if (activeAlarmId == -1L && activeSnapshot == null) {
+            pendingTriggers.removeAll { it.alarmId == alarmId }
+            stopSelfSafely()
+            return
+        }
+        // If dismissing an alarm that is queued (not the currently ringing one), just drop it from the queue
+        if (alarmId != -1L && activeAlarmId != -1L && alarmId != activeAlarmId) {
+            pendingTriggers.removeAll { it.alarmId == alarmId }
+            return
+        }
+
         autoSilenceJob?.cancel()
         missionQuietJob?.cancel()
         soundController.stop()
         alertController.stopAll()
         releaseWakeLock()
 
-        val activeSnapshot = AlarmRepository.activeRinging.value
+        val targetId = if (alarmId != -1L) alarmId else activeAlarmId
         val wasTest = activeIsTest || (activeSnapshot?.isTestSimulation == true)
-        val alarm = AlarmRepository.getById(alarmId) ?: activeSnapshot?.alarm
+        val alarm = AlarmRepository.getById(targetId) ?: activeSnapshot?.alarm
 
         // Record Alarm Wake-Up Log (exact wake clock, snooze count, delay, mission, front-camera photo)
         if (alarm != null) {
@@ -307,7 +365,11 @@ class AlarmForegroundService : Service() {
                     firstTriggeredEpochMillis = null
                 ) ?: alarm
                 if (reset.enabled) {
-                    AlarmScheduler.schedulePrimary(this, reset)
+                    AlarmScheduler.schedulePrimary(
+                        context = this,
+                        alarm = reset,
+                        minTriggerAfterMillis = System.currentTimeMillis() + 61_000L
+                    )
                 }
             }
         }
@@ -315,11 +377,17 @@ class AlarmForegroundService : Service() {
         AlarmRepository.setActiveRinging(null)
         activeAlarmId = -1L
         activeIsTest = false
-        stopSelfSafely()
+        triggerNextPendingOrStop()
     }
 
     private fun snoozeAlarm(alarmId: Long) {
         val currentRinging = AlarmRepository.activeRinging.value
+        if (activeAlarmId == -1L && currentRinging == null) {
+            return
+        }
+        if (alarmId != -1L && activeAlarmId != -1L && alarmId != activeAlarmId) {
+            return
+        }
         if (currentRinging != null && !currentRinging.canSnooze) {
             return
         }
@@ -334,13 +402,14 @@ class AlarmForegroundService : Service() {
             AlarmRepository.setActiveRinging(null)
             activeAlarmId = -1L
             activeIsTest = false
-            stopSelfSafely()
+            triggerNextPendingOrStop()
             return
         }
 
-        val alarm = AlarmRepository.getById(alarmId)
+        val targetId = if (alarmId != -1L) alarmId else activeAlarmId
+        val alarm = AlarmRepository.getById(targetId)
         if (alarm == null || alarm.snoozeMinutes <= 0) {
-            dismissAlarm(alarmId)
+            dismissAlarm(targetId)
             return
         }
 
@@ -372,7 +441,33 @@ class AlarmForegroundService : Service() {
         val snoozeNotification = buildSnoozeNotification(updated, snoozeTriggerMillis)
         notificationManager.notify(snoozeNotificationId(updated.id), snoozeNotification)
 
+        triggerNextPendingOrStop()
+    }
+
+    private fun triggerNextPendingOrStop() {
+        while (pendingTriggers.isNotEmpty()) {
+            val next = pendingTriggers.removeFirst()
+            val nextAlarm = AlarmRepository.getById(next.alarmId)
+            if (nextAlarm != null && nextAlarm.enabled) {
+                triggerAlarm(
+                    alarmId = next.alarmId,
+                    isSnooze = next.isSnooze,
+                    isDeadlineFlag = next.isDeadlineFlag,
+                    isTest = false
+                )
+                return
+            }
+        }
         stopSelfSafely()
+    }
+
+    private fun buildCleanupNotification(): Notification {
+        return Notification.Builder(this, CHANNEL_ALARM_SNOOZE_ID)
+            .setSmallIcon(R.drawable.ic_timer_notification)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText("알람 상태 정리 중...")
+            .setOngoing(false)
+            .build()
     }
 
     private fun cancelSnoozeOnly(alarmId: Long) {
@@ -568,7 +663,8 @@ class AlarmForegroundService : Service() {
     override fun onDestroy() {
         autoSilenceJob?.cancel()
         missionQuietJob?.cancel()
-        soundController.stop()
+        pendingTriggers.clear()
+        soundController.release()
         alertController.stopAll()
         releaseWakeLock()
         serviceScope.cancel()
@@ -618,9 +714,9 @@ class AlarmForegroundService : Service() {
                 if (logId > 0L) putExtra(EXTRA_LOG_ID, logId)
             }
             if (action == ACTION_TRIGGER_ALARM) {
-                ContextCompat.startForegroundService(context, intent)
+                runCatching { ContextCompat.startForegroundService(context, intent) }
             } else {
-                context.startService(intent)
+                runCatching { context.startService(intent) }
             }
         }
 

@@ -5,6 +5,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import com.liquidglass.timer.MainActivity
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZonedDateTime
 
 /**
  * Schedules and cancels wall-clock alarms and snooze triggers via
@@ -17,13 +20,22 @@ object AlarmScheduler {
     const val EXTRA_IS_DEADLINE = "extra_is_deadline"
     const val EXTRA_IS_TEST = "extra_is_test"
 
-    fun schedulePrimary(context: Context, alarm: AlarmItem): Long? {
+    fun schedulePrimary(
+        context: Context,
+        alarm: AlarmItem,
+        minTriggerAfterMillis: Long? = null
+    ): Long? {
         if (!alarm.enabled) {
             cancelAllForAlarm(context, alarm.id)
             return null
         }
         val cleanAlarm = alarm.copy(snoozeUntilEpochMillis = null)
-        val triggerAt = AlarmScheduleCalculator.computeNextTriggerMillis(cleanAlarm)
+        val referenceNow = if (minTriggerAfterMillis != null) {
+            Instant.ofEpochMilli(minTriggerAfterMillis).atZone(ZoneId.systemDefault())
+        } else {
+            ZonedDateTime.now()
+        }
+        val triggerAt = AlarmScheduleCalculator.computeNextTriggerMillis(cleanAlarm, referenceNow)
         scheduleExact(
             context = context,
             triggerAtMillis = triggerAt,
@@ -77,12 +89,23 @@ object AlarmScheduler {
             } else {
                 val snoozeAt = alarm.snoozeUntilEpochMillis
                 if (snoozeAt != null && snoozeAt > now) {
-                    scheduleSnooze(context, alarm, snoozeAt)
+                    val isDeadline = alarm.deadlineEnabled &&
+                        alarm.activeDeadlineEpochMillis != null &&
+                        snoozeAt >= alarm.activeDeadlineEpochMillis - 3_000L
+                    scheduleSnooze(context, alarm, snoozeAt, isDeadlineTrigger = isDeadline)
                 } else {
-                    if (snoozeAt != null) {
-                        AlarmRepository.setSnoozeUntil(alarm.id, null)
+                    val cleaned = if (snoozeAt != null || alarm.activeDeadlineEpochMillis != null) {
+                        AlarmRepository.updateRuntimeState(
+                            alarmId = alarm.id,
+                            snoozeUntilEpochMillis = null,
+                            snoozeUsedCount = 0,
+                            activeDeadlineEpochMillis = null,
+                            firstTriggeredEpochMillis = null
+                        ) ?: alarm
+                    } else {
+                        alarm
                     }
-                    schedulePrimary(context, alarm)
+                    schedulePrimary(context, cleaned)
                 }
             }
         }

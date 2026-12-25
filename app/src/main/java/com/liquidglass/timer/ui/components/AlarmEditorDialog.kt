@@ -10,39 +10,56 @@ import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.EventRepeat
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Nfc
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Snooze
 import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.Vibration
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,13 +67,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.liquidglass.timer.alarm.AlarmAudioUtils
+import com.liquidglass.timer.alarm.AlarmConflictDetector
+import com.liquidglass.timer.alarm.AlarmConflictKind
+import com.liquidglass.timer.alarm.AlarmGroup
 import com.liquidglass.timer.alarm.AlarmItem
 import com.liquidglass.timer.alarm.AlarmMediaHelper
 import com.liquidglass.timer.alarm.AlarmMissionType
@@ -79,12 +106,25 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
+private enum class AlarmEditorSection(
+    val shortLabel: String,
+    val headerTitle: String,
+    val icon: ImageVector
+) {
+    TIME("시각", "시각 설정", Icons.Outlined.Schedule),
+    SCHEDULE("반복", "반복 · 이름 · 그룹", Icons.Outlined.EventRepeat),
+    MISSION("미션", "알람 해제 미션", Icons.Outlined.Psychology),
+    SNOOZE("스누즈", "다시 알림 (스누즈)", Icons.Outlined.Snooze),
+    SOUND("소리", "알람 소리", Icons.AutoMirrored.Outlined.VolumeUp),
+    VIBRATION("진동", "알람 진동", Icons.Outlined.Vibration)
+}
+
 /**
- * GlassomUI 3.5.0 Alarm Editor Sheet (`GlassomSheet`, Layer 2 top-most 9.5dp frosted glass):
+ * GlassomUI 3.5.1 Alarm Editor Sheet (`GlassomSheet`, Layer 2 top-most 9.5dp frosted glass):
  * - Automatically elevates opacity (+22%) and frosted blur (9.5dp) via official `GlassomSheet`
- * - Single-level sheet separated strictly by 1dp `palette.border` dividers & subtle `palette.tonal` fills
- * - Every interactive control strictly >= 44×44dp via `GlassomButton`, `GlassomChoicePill`,
- *   `GlassomSwitch` (Prism Eclipse), `GlassomSlider` (Prism analytical vector), `GlassomRangeSlider`, and `GlassomInputPill`.
+ * - Clearly separated section cards with icon headers, live status summaries, and a pinned
+ *   quick-jump navigation bar so users can jump straight to any category with one tap.
+ * - Fixed bottom footer keeping duplicate warnings, Test, and Save always reachable while scrolling.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -93,9 +133,12 @@ fun AlarmEditorSheet(
     initialAlarm: AlarmItem?,
     isNew: Boolean,
     isPreviewing: Boolean,
+    existingAlarms: List<AlarmItem> = emptyList(),
+    existingGroups: List<AlarmGroup> = emptyList(),
     externalCustomTimings: List<Long>? = null,
     externalNfcSelection: Pair<String?, String>? = null,
     onConsumeExternalUpdates: () -> Unit = {},
+    onSwitchToExistingAlarm: (AlarmItem) -> Unit = {},
     onRequestVibrationCustomizer: (List<Long>, Int) -> Unit,
     onRequestNfcRegister: (String?, String) -> Unit,
     onTogglePreview: (AlarmPreviewConfig) -> Unit,
@@ -109,34 +152,49 @@ fun AlarmEditorSheet(
     val view = LocalView.current
     val coroutineScope = rememberCoroutineScope()
 
-    val base = initialAlarm ?: AlarmItem(id = -1L, hour = 7, minute = 0)
+    // Retain the last non-null alarm during the exit transition so fields never flash defaults.
+    var retainedAlarm by remember { mutableStateOf(initialAlarm) }
+    var wasVisible by remember { mutableStateOf(false) }
+    var openSession by remember { mutableIntStateOf(0) }
+    val sheetVisible = visible && initialAlarm != null
+    if (initialAlarm != null) {
+        retainedAlarm = initialAlarm
+    }
+    if (sheetVisible && !wasVisible) {
+        openSession += 1
+    }
+    wasVisible = sheetVisible
 
-    var hour by remember(base.id, visible) { mutableIntStateOf(base.hour) }
-    var minute by remember(base.id, visible) { mutableIntStateOf(base.minute) }
-    var label by remember(base.id, visible) { mutableStateOf(base.label) }
-    var repeatDays by remember(base.id, visible) { mutableStateOf(base.repeatDays) }
-    var soundEnabled by remember(base.id, visible) { mutableStateOf(base.soundEnabled) }
-    var soundUri by remember(base.id, visible) { mutableStateOf(base.soundUri) }
-    var soundTitle by remember(base.id, visible) { mutableStateOf(base.soundTitle) }
-    var soundStartMs by remember(base.id, visible) { mutableLongStateOf(base.soundStartMs) }
-    var soundEndMs by remember(base.id, visible) { mutableLongStateOf(base.soundEndMs) }
-    var audioDurationMs by remember(base.id, visible) { mutableLongStateOf(0L) }
+    val base = retainedAlarm ?: AlarmItem(id = -1L, hour = 7, minute = 0)
+
+    var hour by remember(base.id, openSession) { mutableIntStateOf(base.hour) }
+    var minute by remember(base.id, openSession) { mutableIntStateOf(base.minute) }
+    var label by remember(base.id, openSession) { mutableStateOf(base.label) }
+    var groupId by remember(base.id, openSession) { mutableLongStateOf(base.groupId) }
+    var groupName by remember(base.id, openSession) { mutableStateOf(base.groupName) }
+    var repeatDays by remember(base.id, openSession) { mutableStateOf(base.repeatDays) }
+    var soundEnabled by remember(base.id, openSession) { mutableStateOf(base.soundEnabled) }
+    var soundUri by remember(base.id, openSession) { mutableStateOf(base.soundUri) }
+    var soundTitle by remember(base.id, openSession) { mutableStateOf(base.soundTitle) }
+    var soundStartMs by remember(base.id, openSession) { mutableLongStateOf(base.soundStartMs) }
+    var soundEndMs by remember(base.id, openSession) { mutableLongStateOf(base.soundEndMs) }
+    var audioDurationMs by remember(base.id, openSession) { mutableLongStateOf(0L) }
     var isImportingAudio by remember { mutableStateOf(false) }
     var audioImportError by remember { mutableStateOf<String?>(null) }
-    var vibrationEnabled by remember(base.id, visible) { mutableStateOf(base.vibrationEnabled) }
-    var vibrationIntensity by remember(base.id, visible) { mutableIntStateOf(base.vibrationIntensity) }
-    var vibrationPattern by remember(base.id, visible) { mutableStateOf(base.vibrationPattern) }
-    var customTimings by remember(base.id, visible) { mutableStateOf(base.customVibrationTimings) }
-    var snoozeMinutes by remember(base.id, visible) { mutableIntStateOf(base.snoozeMinutes) }
-    var maxSnoozeCount by remember(base.id, visible) { mutableIntStateOf(base.maxSnoozeCount) }
-    var missionType by remember(base.id, visible) { mutableStateOf(base.missionType) }
-    var missionTargetCount by remember(base.id, visible) { mutableIntStateOf(base.missionTargetCount) }
-    var missionDifficulty by remember(base.id, visible) { mutableStateOf(base.missionDifficulty) }
-    var nfcTagUid by remember(base.id, visible) { mutableStateOf(base.nfcTagUid) }
-    var nfcTagName by remember(base.id, visible) { mutableStateOf(base.nfcTagName) }
-    var deadlineEnabled by remember(base.id, visible) { mutableStateOf(base.deadlineEnabled) }
-    var deadlineOffsetMinutes by remember(base.id, visible) { mutableIntStateOf(base.deadlineOffsetMinutes) }
-    var lastSampledBucket by remember(base.id, visible) { mutableIntStateOf(base.vibrationIntensity / 10) }
+    var vibrationEnabled by remember(base.id, openSession) { mutableStateOf(base.vibrationEnabled) }
+    var vibrationIntensity by remember(base.id, openSession) { mutableIntStateOf(base.vibrationIntensity) }
+    var vibrationPattern by remember(base.id, openSession) { mutableStateOf(base.vibrationPattern) }
+    var customTimings by remember(base.id, openSession) { mutableStateOf(base.customVibrationTimings) }
+    var snoozeMinutes by remember(base.id, openSession) { mutableIntStateOf(base.snoozeMinutes) }
+    var maxSnoozeCount by remember(base.id, openSession) { mutableIntStateOf(base.maxSnoozeCount) }
+    var missionType by remember(base.id, openSession) { mutableStateOf(base.missionType) }
+    var missionTargetCount by remember(base.id, openSession) { mutableIntStateOf(base.missionTargetCount) }
+    var missionDifficulty by remember(base.id, openSession) { mutableStateOf(base.missionDifficulty) }
+    var nfcTagUid by remember(base.id, openSession) { mutableStateOf(base.nfcTagUid) }
+    var nfcTagName by remember(base.id, openSession) { mutableStateOf(base.nfcTagName) }
+    var deadlineEnabled by remember(base.id, openSession) { mutableStateOf(base.deadlineEnabled) }
+    var deadlineOffsetMinutes by remember(base.id, openSession) { mutableIntStateOf(base.deadlineOffsetMinutes) }
+    var lastSampledBucket by remember(base.id, openSession) { mutableIntStateOf(base.vibrationIntensity / 10) }
 
     LaunchedEffect(externalCustomTimings, externalNfcSelection) {
         var consumed = false
@@ -244,9 +302,83 @@ fun AlarmEditorSheet(
         ).formattedDeadlineClock
     }
 
+    val timeConflict = remember(base.id, hour, minute, repeatDays, existingAlarms) {
+        AlarmConflictDetector.findTimeConflict(
+            candidate = base.copy(hour = hour, minute = minute, repeatDays = repeatDays),
+            existingAlarms = existingAlarms
+        )
+    }
+    val isExactDuplicate = timeConflict?.kind == AlarmConflictKind.EXACT_DUPLICATE
+
+    val editorScrollState = rememberScrollState()
+    val sectionOffsets = remember(openSession, base.id) { mutableStateMapOf<AlarmEditorSection, Int>() }
+    var jumpingTarget by remember(openSession, base.id) { mutableStateOf<AlarmEditorSection?>(null) }
+    val density = LocalDensity.current
+    val lookaheadPx = with(density) { 44.dp.roundToPx() }
+    val topPaddingPx = with(density) { 10.dp.roundToPx() }
+
+    val activeSection by remember(editorScrollState, sectionOffsets) {
+        derivedStateOf {
+            val forced = jumpingTarget
+            if (forced != null) return@derivedStateOf forced
+            val pos = editorScrollState.value
+            val maxPos = editorScrollState.maxValue
+            if (pos <= 8) return@derivedStateOf AlarmEditorSection.TIME
+            if (maxPos in 1..Int.MAX_VALUE - 1 && pos >= maxPos - 12) {
+                return@derivedStateOf AlarmEditorSection.VIBRATION
+            }
+            var current = AlarmEditorSection.TIME
+            for (section in AlarmEditorSection.entries) {
+                val y = sectionOffsets[section] ?: continue
+                if (y - lookaheadPx <= pos) {
+                    current = section
+                }
+            }
+            current
+        }
+    }
+
+    val draftSnapshot = remember(
+        hour, minute, label, groupName, repeatDays, missionType,
+        missionTargetCount, missionDifficulty, nfcTagUid, nfcTagName
+    ) {
+        base.copy(
+            hour = hour,
+            minute = minute,
+            label = label.trim(),
+            groupName = groupName.trim(),
+            repeatDays = repeatDays,
+            missionType = missionType,
+            missionTargetCount = missionTargetCount,
+            missionDifficulty = missionDifficulty,
+            nfcTagUid = nfcTagUid,
+            nfcTagName = nfcTagName
+        )
+    }
+
+    val timeSummary = "${draftSnapshot.formattedPeriodKr} ${draftSnapshot.formattedTime12}"
+    val scheduleSummary = buildString {
+        append(AlarmScheduleCalculator.formatRepeatSummary(repeatDays))
+        val trimmedGroup = groupName.trim()
+        if (trimmedGroup.isNotBlank()) append(" · $trimmedGroup")
+    }
+    val missionSummary = if (missionType.requiresMissionUi) {
+        if (deadlineEnabled) "${draftSnapshot.missionSummary} · 데드라인" else draftSnapshot.missionSummary
+    } else {
+        missionType.shortLabel
+    }
+    val snoozeSummary = if (snoozeMinutes <= 0) {
+        "꺼짐"
+    } else {
+        val countText = if (maxSnoozeCount == 0) "무제한" else "${maxSnoozeCount}회"
+        "${snoozeMinutes}분 · $countText"
+    }
+
     GlassomSheet(
-        visible = visible && initialAlarm != null,
+        visible = sheetVisible,
         title = if (isNew) "새 알람 추가" else "알람 편집",
+        maxHeightFraction = 0.64f,
+        scrollState = editorScrollState,
         onDismiss = {
             onStopPreview()
             onDismiss()
@@ -257,147 +389,340 @@ fun AlarmEditorSheet(
                 contentDescription = "닫기",
                 modifier = Modifier.size(22.dp)
             )
-        }
-    ) {
-                    // 1. Borderless Hour : Minute Wheel + Tap-to-Type Input
-                    LiquidHourMinutePicker(
-                        hour = hour,
-                        minute = minute,
-                        onHourChange = { hour = it },
-                        onMinuteChange = { minute = it }
-                    )
-
-                    SheetDivider()
-
-                    // 2. Repeat Days: 7 circular 44dp pills in a single clean Row(SpaceBetween)
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = "요일 반복 · ${AlarmScheduleCalculator.formatRepeatSummary(repeatDays)}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = palette.ink
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            GlassomChoicePill(
-                                text = "평일",
-                                selected = repeatDays == AlarmItem.WEEKDAYS,
-                                onClick = {
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    repeatDays = if (repeatDays == AlarmItem.WEEKDAYS) emptySet() else AlarmItem.WEEKDAYS
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(CircleShape)
-                            )
-                            GlassomChoicePill(
-                                text = "주말",
-                                selected = repeatDays == AlarmItem.WEEKEND,
-                                onClick = {
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    repeatDays = if (repeatDays == AlarmItem.WEEKEND) emptySet() else AlarmItem.WEEKEND
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(CircleShape)
-                            )
-                            GlassomChoicePill(
-                                text = "매일",
-                                selected = repeatDays == AlarmItem.EVERY_DAY,
-                                onClick = {
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    repeatDays = if (repeatDays == AlarmItem.EVERY_DAY) emptySet() else AlarmItem.EVERY_DAY
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(CircleShape)
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            AlarmScheduleCalculator.allIsoDays().forEach { isoDay ->
-                                val selected = isoDay in repeatDays
-                                GlassomChoicePill(
-                                    text = AlarmScheduleCalculator.dayShortLabel(isoDay),
-                                    selected = selected,
-                                    circular = true,
-                                    onClick = {
-                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                        repeatDays = if (selected) repeatDays - isoDay else repeatDays + isoDay
-                                    },
-                                    modifier = Modifier.clip(CircleShape)
-                                )
-                            }
+        },
+        headerSubContent = {
+            AlarmEditorQuickJumpBar(
+                activeSection = activeSection,
+                onSelectSection = { target ->
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    val targetY = ((sectionOffsets[target] ?: 0) - topPaddingPx).coerceAtLeast(0)
+                    coroutineScope.launch {
+                        jumpingTarget = target
+                        try {
+                            editorScrollState.animateScrollTo(targetY)
+                        } finally {
+                            jumpingTarget = null
                         }
                     }
-
-                    // 3. Official Pill Text Input (.xg-input-pill)
-                    GlassomInputPill(
-                        value = label,
-                        onValueChange = { if (it.length <= 28) label = it },
-                        placeholder = "알람 이름 (예: 기상, 출근 준비)",
-                        onGlassSurface = false
-                    )
-
-                    SheetDivider()
-
-                    // 4. Wake-Up Mission (3×2 uniform grid, zero orphan wraps) & Deadline Mode
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = "알람 해제 미션",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = palette.ink
+                }
+            )
+        },
+        footer = {
+            AnimatedVisibility(visible = timeConflict != null) {
+                val conflict = timeConflict
+                if (conflict != null) {
+                    val isExact = conflict.kind == AlarmConflictKind.EXACT_DUPLICATE
+                    val accentTone = if (isExact) palette.danger else palette.warning
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(GlassomTokens.RadiusDp.CONTROL.dp))
+                            .background(accentTone.copy(alpha = 0.16f))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.WarningAmber,
+                            contentDescription = null,
+                            tint = accentTone,
+                            modifier = Modifier.size(18.dp)
                         )
-
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            AlarmMissionType.entries.chunked(3).forEach { rowMissions ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    rowMissions.forEach { mType ->
-                                        GlassomChoicePill(
-                                            text = mType.shortLabel,
-                                            selected = missionType == mType,
-                                            onClick = {
-                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                                missionType = mType
-                                                when (mType) {
-                                                    AlarmMissionType.WALK_STEPS -> {
-                                                        if (missionTargetCount !in AlarmItem.WALK_STEP_OPTIONS) missionTargetCount = 20
-                                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                                            val granted = ContextCompat.checkSelfPermission(
-                                                                context,
-                                                                Manifest.permission.ACTIVITY_RECOGNITION
-                                                            ) == PackageManager.PERMISSION_GRANTED
-                                                            if (!granted) {
-                                                                activityRecognitionLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
-                                                            }
-                                                        }
-                                                    }
-                                                    AlarmMissionType.SHAKE -> {
-                                                        if (missionTargetCount !in AlarmItem.SHAKE_COUNT_OPTIONS) missionTargetCount = 30
-                                                    }
-                                                    else -> Unit
-                                                }
-                                            },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(CircleShape)
-                                        )
-                                    }
-                                }
-                            }
+                        Text(
+                            text = AlarmConflictDetector.formatConflictSummary(conflict),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.ink,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (isExact) {
+                            GlassomButton(
+                                text = "편집",
+                                onClick = {
+                                    onStopPreview()
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    onSwitchToExistingAlarm(conflict.existingAlarm)
+                                },
+                                variant = GlassomButtonVariant.Default,
+                                modifier = Modifier.clip(CircleShape)
+                            )
                         }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                GlassomButton(
+                    text = if (isPreviewing) "중지" else "테스트",
+                    onClick = {
+                        val (cs, ce) = if (audioDurationMs > 0L) {
+                            AlarmAudioUtils.clampClipRange(soundStartMs, soundEndMs, audioDurationMs)
+                        } else {
+                            soundStartMs to soundEndMs
+                        }
+                        onTogglePreview(
+                            AlarmPreviewConfig(
+                                soundEnabled = soundEnabled,
+                                soundUri = soundUri,
+                                soundStartMs = cs,
+                                soundEndMs = if (audioDurationMs > 0L && ce >= audioDurationMs) 0L else ce,
+                                vibrationEnabled = vibrationEnabled,
+                                vibrationIntensity = vibrationIntensity,
+                                vibrationPattern = vibrationPattern,
+                                customTimings = customTimings
+                            )
+                        )
+                    },
+                    enabled = soundEnabled || vibrationEnabled,
+                    variant = GlassomButtonVariant.Default,
+                    modifier = Modifier.clip(CircleShape),
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (isPreviewing) Icons.Outlined.Stop else Icons.Outlined.GraphicEq,
+                            contentDescription = "테스트",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
+
+                GlassomButton(
+                    text = if (isExactDuplicate) "중복된 알람" else "알람 저장",
+                    enabled = !isExactDuplicate,
+                    onClick = {
+                        onStopPreview()
+                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                        onSave(
+                            base.copy(
+                                hour = hour,
+                                minute = minute,
+                                label = label.trim(),
+                                groupId = groupId,
+                                groupName = groupName.trim(),
+                                enabled = true,
+                                repeatDays = repeatDays,
+                                soundEnabled = soundEnabled,
+                                soundUri = soundUri,
+                                soundTitle = soundTitle,
+                                soundStartMs = soundStartMs,
+                                soundEndMs = soundEndMs,
+                                vibrationEnabled = vibrationEnabled,
+                                vibrationIntensity = vibrationIntensity,
+                                vibrationPattern = vibrationPattern,
+                                customVibrationTimings = customTimings,
+                                snoozeMinutes = snoozeMinutes,
+                                maxSnoozeCount = maxSnoozeCount,
+                                snoozeUsedCount = 0,
+                                snoozeUntilEpochMillis = null,
+                                deadlineEnabled = deadlineEnabled && missionType.requiresMissionUi,
+                                deadlineOffsetMinutes = deadlineOffsetMinutes,
+                                activeDeadlineEpochMillis = null,
+                                missionType = missionType,
+                                missionTargetCount = missionTargetCount,
+                                missionDifficulty = missionDifficulty,
+                                nfcTagUid = nfcTagUid,
+                                nfcTagName = nfcTagName,
+                                firstTriggeredEpochMillis = null
+                            )
+                        )
+                    },
+                    variant = GlassomButtonVariant.Primary,
+                    fullWidth = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(CircleShape)
+                )
+            }
+        }
+    ) {
+        // 1. Time Section
+        AlarmSectionCard(
+            section = AlarmEditorSection.TIME,
+            summaryText = timeSummary,
+            modifier = Modifier.onGloballyPositioned { coords ->
+                sectionOffsets[AlarmEditorSection.TIME] = coords.positionInParent().y.roundToInt()
+            }
+        ) {
+            LiquidHourMinutePicker(
+                hour = hour,
+                minute = minute,
+                onHourChange = { hour = it },
+                onMinuteChange = { minute = it }
+            )
+        }
+
+        // 2. Repeat Days, Name & Group Section
+        AlarmSectionCard(
+            section = AlarmEditorSection.SCHEDULE,
+            summaryText = scheduleSummary,
+            modifier = Modifier.onGloballyPositioned { coords ->
+                sectionOffsets[AlarmEditorSection.SCHEDULE] = coords.positionInParent().y.roundToInt()
+            }
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                GlassomChoicePill(
+                    text = "평일",
+                    selected = repeatDays == AlarmItem.WEEKDAYS,
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        repeatDays = if (repeatDays == AlarmItem.WEEKDAYS) emptySet() else AlarmItem.WEEKDAYS
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(CircleShape)
+                )
+                GlassomChoicePill(
+                    text = "주말",
+                    selected = repeatDays == AlarmItem.WEEKEND,
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        repeatDays = if (repeatDays == AlarmItem.WEEKEND) emptySet() else AlarmItem.WEEKEND
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(CircleShape)
+                )
+                GlassomChoicePill(
+                    text = "매일",
+                    selected = repeatDays == AlarmItem.EVERY_DAY,
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        repeatDays = if (repeatDays == AlarmItem.EVERY_DAY) emptySet() else AlarmItem.EVERY_DAY
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(CircleShape)
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AlarmScheduleCalculator.allIsoDays().forEach { isoDay ->
+                    val selected = isoDay in repeatDays
+                    GlassomChoicePill(
+                        text = AlarmScheduleCalculator.dayShortLabel(isoDay),
+                        selected = selected,
+                        circular = true,
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            repeatDays = if (selected) repeatDays - isoDay else repeatDays + isoDay
+                        },
+                        modifier = Modifier.clip(CircleShape)
+                    )
+                }
+            }
+
+            GlassomInputPill(
+                value = label,
+                onValueChange = { if (it.length <= 28) label = it },
+                placeholder = "알람 이름 (예: 기상, 출근 준비)",
+                onGlassSurface = false
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "알람 그룹",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = palette.muted
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    GlassomChoicePill(
+                        text = "없음",
+                        selected = groupId == 0L && groupName.isBlank(),
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            groupId = 0L
+                            groupName = ""
+                        }
+                    )
+                    existingGroups.forEach { group ->
+                        GlassomChoicePill(
+                            text = group.name,
+                            selected = groupId == group.id,
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                groupId = group.id
+                                groupName = group.name
+                            }
+                        )
+                    }
+                }
+                GlassomInputPill(
+                    value = if (groupId == 0L) groupName else "",
+                    onValueChange = {
+                        if (it.length <= 20) {
+                            groupId = 0L
+                            groupName = it
+                        }
+                    },
+                    placeholder = "새 그룹 이름 (예: 평일 기상)",
+                    onGlassSurface = false
+                )
+            }
+        }
+
+        // 3. Wake-Up Mission & Deadline Mode Section
+        AlarmSectionCard(
+            section = AlarmEditorSection.MISSION,
+            summaryText = missionSummary,
+            modifier = Modifier.onGloballyPositioned { coords ->
+                sectionOffsets[AlarmEditorSection.MISSION] = coords.positionInParent().y.roundToInt()
+            }
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AlarmMissionType.entries.chunked(3).forEach { rowMissions ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowMissions.forEach { mType ->
+                            GlassomChoicePill(
+                                text = mType.shortLabel,
+                                selected = missionType == mType,
+                                onClick = {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    missionType = mType
+                                    when (mType) {
+                                        AlarmMissionType.WALK_STEPS -> {
+                                            if (missionTargetCount !in AlarmItem.WALK_STEP_OPTIONS) missionTargetCount = 20
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                                val granted = ContextCompat.checkSelfPermission(
+                                                    context,
+                                                    Manifest.permission.ACTIVITY_RECOGNITION
+                                                ) == PackageManager.PERMISSION_GRANTED
+                                                if (!granted) {
+                                                    activityRecognitionLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
+                                                }
+                                            }
+                                        }
+                                        AlarmMissionType.SHAKE -> {
+                                            if (missionTargetCount !in AlarmItem.SHAKE_COUNT_OPTIONS) missionTargetCount = 30
+                                        }
+                                        else -> Unit
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(CircleShape)
+                            )
+                        }
+                    }
+                }
+            }
 
             when (missionType) {
                 AlarmMissionType.NFC -> {
@@ -472,11 +797,11 @@ fun AlarmEditorSheet(
 
             if (missionType.requiresMissionUi) {
                 GlassomRow(
-                    label = "데드라인 시각에만 미션",
+                    label = "데드라인에만 미션",
                     subtitle = if (deadlineEnabled) {
-                        "스누즈 후 $previewDeadlineClock 에 [${missionType.shortLabel}] 강제 실행"
+                        "$previewDeadlineClock [${missionType.shortLabel}] 강제 실행"
                     } else {
-                        "스누즈는 미션 없이 가능 · 최종 해제 시 [${missionType.shortLabel}] 실행"
+                        "최종 해제 시 [${missionType.shortLabel}] 실행"
                     },
                     showDivider = false,
                     trailing = {
@@ -504,15 +829,14 @@ fun AlarmEditorSheet(
             }
         }
 
-        SheetDivider()
-
-        // 5. Snooze & Max Snooze Count
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = "다시 알림 (스누즈)",
-                style = MaterialTheme.typography.titleMedium,
-                color = palette.ink
-            )
+        // 4. Snooze & Max Snooze Count Section
+        AlarmSectionCard(
+            section = AlarmEditorSection.SNOOZE,
+            summaryText = snoozeSummary,
+            modifier = Modifier.onGloballyPositioned { coords ->
+                sectionOffsets[AlarmEditorSection.SNOOZE] = coords.positionInParent().y.roundToInt()
+            }
+        ) {
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -557,24 +881,24 @@ fun AlarmEditorSheet(
             }
         }
 
-        SheetDivider()
-
-        // 6. Alarm Sound + Built-in MP3 + Local Music + A–B Loop Range Slider
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            GlassomRow(
-                label = "알람 소리",
-                subtitle = if (soundEnabled) soundTitle else "무음",
-                trailing = {
-                    GlassomSwitch(
-                        checked = soundEnabled,
-                        onCheckedChange = {
-                            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                            soundEnabled = it
-                        }
-                    )
-                }
-            )
-
+        // 5. Alarm Sound + Built-in MP3 + Local Music + A–B Loop Range Slider Section
+        AlarmSectionCard(
+            section = AlarmEditorSection.SOUND,
+            subtitleText = if (soundEnabled) soundTitle else "무음",
+            showContentDivider = soundEnabled,
+            modifier = Modifier.onGloballyPositioned { coords ->
+                sectionOffsets[AlarmEditorSection.SOUND] = coords.positionInParent().y.roundToInt()
+            },
+            headerTrailing = {
+                GlassomSwitch(
+                    checked = soundEnabled,
+                    onCheckedChange = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                        soundEnabled = it
+                    }
+                )
+            }
+        ) {
             if (soundEnabled) {
                 val isSystemSelected = BuiltInAlarmSound.fromUri(soundUri) == null &&
                     !AlarmMediaHelper.isCustomLocalMedia(soundUri)
@@ -823,24 +1147,24 @@ fun AlarmEditorSheet(
             }
         }
 
-        SheetDivider()
-
-        // 7. Alarm Vibration + Official GlassomSlider (Role.KNOB)
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            GlassomRow(
-                label = "알람 진동",
-                subtitle = if (vibrationEnabled) "${vibrationPattern.displayName} · ${vibrationIntensity}%" else "꺼짐",
-                trailing = {
-                    GlassomSwitch(
-                        checked = vibrationEnabled,
-                        onCheckedChange = {
-                            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                            vibrationEnabled = it
-                        }
-                    )
-                }
-            )
-
+        // 6. Alarm Vibration + Official GlassomSlider (Role.KNOB) Section
+        AlarmSectionCard(
+            section = AlarmEditorSection.VIBRATION,
+            subtitleText = if (vibrationEnabled) "${vibrationPattern.displayName} · ${vibrationIntensity}%" else "꺼짐",
+            showContentDivider = vibrationEnabled,
+            modifier = Modifier.onGloballyPositioned { coords ->
+                sectionOffsets[AlarmEditorSection.VIBRATION] = coords.positionInParent().y.roundToInt()
+            },
+            headerTrailing = {
+                GlassomSwitch(
+                    checked = vibrationEnabled,
+                    onCheckedChange = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                        vibrationEnabled = it
+                    }
+                )
+            }
+        ) {
             if (vibrationEnabled) {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -893,101 +1217,173 @@ fun AlarmEditorSheet(
                 )
             }
         }
+    }
+}
 
-        SheetDivider()
+@Composable
+private fun AlarmEditorQuickJumpBar(
+    activeSection: AlarmEditorSection,
+    onSelectSection: (AlarmEditorSection) -> Unit
+) {
+    val palette = LocalGlassomPalette.current
+    val rowState = rememberLazyListState()
+    val sections = AlarmEditorSection.entries
 
-        // 8. Bottom Action Bar: Preview + Primary Tinted Liquid Glass Save CTA
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            GlassomButton(
-                text = if (isPreviewing) "중지" else "테스트",
-                onClick = {
-                    val (cs, ce) = if (audioDurationMs > 0L) {
-                        AlarmAudioUtils.clampClipRange(soundStartMs, soundEndMs, audioDurationMs)
-                    } else {
-                        soundStartMs to soundEndMs
-                    }
-                    onTogglePreview(
-                        AlarmPreviewConfig(
-                            soundEnabled = soundEnabled,
-                            soundUri = soundUri,
-                            soundStartMs = cs,
-                            soundEndMs = if (audioDurationMs > 0L && ce >= audioDurationMs) 0L else ce,
-                            vibrationEnabled = vibrationEnabled,
-                            vibrationIntensity = vibrationIntensity,
-                            vibrationPattern = vibrationPattern,
-                            customTimings = customTimings
-                        )
-                    )
-                },
-                enabled = soundEnabled || vibrationEnabled,
-                variant = GlassomButtonVariant.Default,
-                modifier = Modifier.clip(CircleShape),
-                leadingIcon = {
-                    Icon(
-                        imageVector = if (isPreviewing) Icons.Outlined.Stop else Icons.Outlined.GraphicEq,
-                        contentDescription = "테스트",
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            )
+    LaunchedEffect(activeSection) {
+        val idx = sections.indexOf(activeSection)
+        if (idx >= 0) {
+            rowState.animateScrollToItem(index = idx)
+        }
+    }
 
-            GlassomButton(
-                text = "알람 저장",
-                onClick = {
-                    onStopPreview()
-                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                    onSave(
-                        base.copy(
-                            hour = hour,
-                            minute = minute,
-                            label = label.trim(),
-                            enabled = true,
-                            repeatDays = repeatDays,
-                            soundEnabled = soundEnabled,
-                            soundUri = soundUri,
-                            soundTitle = soundTitle,
-                            soundStartMs = soundStartMs,
-                            soundEndMs = soundEndMs,
-                            vibrationEnabled = vibrationEnabled,
-                            vibrationIntensity = vibrationIntensity,
-                            vibrationPattern = vibrationPattern,
-                            customVibrationTimings = customTimings,
-                            snoozeMinutes = snoozeMinutes,
-                            maxSnoozeCount = maxSnoozeCount,
-                            snoozeUsedCount = 0,
-                            snoozeUntilEpochMillis = null,
-                            deadlineEnabled = deadlineEnabled && missionType.requiresMissionUi,
-                            deadlineOffsetMinutes = deadlineOffsetMinutes,
-                            activeDeadlineEpochMillis = null,
-                            missionType = missionType,
-                            missionTargetCount = missionTargetCount,
-                            missionDifficulty = missionDifficulty,
-                            nfcTagUid = nfcTagUid,
-                            nfcTagName = nfcTagName,
-                            firstTriggeredEpochMillis = null
-                        )
-                    )
-                },
-                variant = GlassomButtonVariant.Primary,
-                fullWidth = true,
+    LazyRow(
+        state = rowState,
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScrollEdgeBlurFade(
+                lazyListState = rowState,
+                startFadeWidth = 30.dp,
+                endFadeWidth = 34.dp,
+                maxBlur = 3.5.dp
+            ),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        contentPadding = PaddingValues(vertical = 2.dp)
+    ) {
+        itemsIndexed(sections, key = { _, item -> item.name }) { _, section ->
+            val selected = section == activeSection
+            val bgColor = if (selected) palette.progress else palette.tonal
+            val fgColor = if (selected) {
+                if (palette.isDark) Color(0xFF041427) else Color.White
+            } else {
+                palette.ink
+            }
+
+            Row(
                 modifier = Modifier
-                    .weight(1f)
+                    .defaultMinSize(minHeight = 36.dp)
                     .clip(CircleShape)
-            )
+                    .background(bgColor)
+                    .border(
+                        width = 1.dp,
+                        color = if (selected) Color.Transparent else palette.border.copy(alpha = 0.4f),
+                        shape = CircleShape
+                    )
+                    .clickable(role = Role.Tab) { onSelectSection(section) }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = section.icon,
+                    contentDescription = null,
+                    tint = fgColor,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = section.shortLabel,
+                    color = fgColor,
+                    fontSize = 13.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                    maxLines = 1
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun SheetDivider() {
+private fun AlarmSectionCard(
+    section: AlarmEditorSection,
+    modifier: Modifier = Modifier,
+    summaryText: String? = null,
+    subtitleText: String? = null,
+    showContentDivider: Boolean = true,
+    headerTrailing: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
     val palette = LocalGlassomPalette.current
-    Box(
-        modifier = Modifier
+    val cardShape = RoundedCornerShape(20.dp)
+
+    Column(
+        modifier = modifier
             .fillMaxWidth()
-            .height(1.dp)
-            .background(palette.border)
-    )
+            .clip(cardShape)
+            .background(palette.tonal)
+            .border(
+                width = 1.dp,
+                color = palette.border.copy(alpha = 0.50f),
+                shape = cardShape
+            )
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(palette.progress.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = section.icon,
+                    contentDescription = null,
+                    tint = palette.accent,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = section.headerTitle,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = palette.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!subtitleText.isNullOrBlank()) {
+                    Text(
+                        text = subtitleText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (headerTrailing != null) {
+                headerTrailing()
+            } else if (!summaryText.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(palette.progress.copy(alpha = 0.15f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = summaryText,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        if (showContentDivider) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(palette.border.copy(alpha = 0.35f))
+            )
+            content()
+        }
+    }
 }

@@ -103,7 +103,9 @@ public final class GlassOptics {
                 return;
             }
             if (nested) return;
-            paint.setColor(Color.argb(Math.round(255f * amount), 251, 251, 254));
+            paint.setColor(darkInk
+                ? Color.argb(Math.round(255f * amount), 251, 251, 254)
+                : Color.argb(Math.round(255f * amount), 20, 38, 63));
         }
         canvas.drawRoundRect(bounds, r, r, paint);
         paint.setShader(null);
@@ -128,8 +130,9 @@ public final class GlassOptics {
         // Clean accessible fallback for API <33, software canvas, or reduced transparency
         final float cy = bounds.centerY();
         final float halfThumb = 24f * density;
-        final float left = bounds.left + halfThumb;
-        final float right = Math.max(left + 1f, bounds.right - halfThumb);
+        final float shadowPad = 8f * density;
+        final float left = bounds.left + halfThumb + shadowPad;
+        final float right = Math.max(left + 1f, bounds.right - halfThumb - shadowPad);
         final float at = left + (right - left) * v;
         final float railR = 3.1f * density;
         paint.setColor(darkMode ? 0x4AEEF5FF : 0x380D2B4A);
@@ -344,6 +347,9 @@ public final class GlassOptics {
                     float2 q = p - ray;
                     float slope = optic.z, turn = optic.w;
                     float halfShort = min(halfSize.x, halfSize.y);
+                    float compactScale = smoothstep(16.0, 56.0, halfShort);
+                    float rimScale = mix(0.30, 1.0, compactScale);
+                    float smallGlow = mix(0.24, 1.0, compactScale);
                     float slab = 1.0 - smoothstep(0.36, 0.82, r / max(0.5, halfShort));
                     float depth = mix(min(34.0, 0.92 * r), clamp(0.65 * r + 14.0, 18.0, 36.0), slab);
 
@@ -402,10 +408,10 @@ public final class GlassOptics {
                         float3 rimDelta = abs(rimTint - mid);
                         float chromaContrast = max(rimDelta.r, max(rimDelta.g, rimDelta.b));
                         focus = smoothstep(0.014, 0.22, max(lumRange, chromaContrast * 0.98));
-                        pastelGuard = 1.0 - smoothstep(0.76, 0.96, lMid) * 0.58;
+                        pastelGuard = 1.0 - smoothstep(0.64, 0.94, lMid) * 0.72;
                         if (power > 0.0) {
                             float shapeDisp = mix(0.46 + 0.52 * turn, 0.98, 1.0 - slab);
-                            float dispReach = mix(11.0, 22.0, clamp(0.35 + 0.45 * turn + 0.25 * sceneHot, 0.0, 1.0));
+                            float dispReach = mix(11.0, 22.0, clamp(0.35 + 0.45 * turn + 0.25 * sceneHot, 0.0, 1.0)) * mix(0.48, 1.0, compactScale);
                             if (d < dispReach) {
                                 float span = min(3.2, rLen * 0.10 + 0.26 * slope) * (0.78 + 0.38 * sceneHot);
                                 float skew = dot(a / halfSize, tang);
@@ -414,18 +420,22 @@ public final class GlassOptics {
                                 float shoulder = (1.0 - smoothstep(0.35, dispReach, d)) * smoothstep(0.02, 0.24, slope);
                                 scene += disp * power * 0.52 * shoulder * shapeDisp * (0.74 + 0.50 * focus) * (1.0 - 0.35 * frostLevel);
                             }
-                            float lipFadeW = 1.0 - smoothstep(10.0, 22.0, d);
-                            float tubeW = 3.8 + 3.8 * wrapCurve + 2.0 * sceneHot;
-                            float rimBand = exp(-d / tubeW) * lipFadeW;
-                            float wrapAmt = power * rimBand * focus * pastelGuard * (0.38 + 0.44 * wrapCurve) * (0.58 + 0.42 * sceneHot) * (1.0 - veil * 0.45);
+                            float maxLipW = mix(6.0, 22.0, compactScale);
+                            float lipFadeW = 1.0 - smoothstep(maxLipW * 0.45, maxLipW, d);
+                            float tubeW = (3.8 + 3.8 * wrapCurve + 2.0 * sceneHot) * rimScale;
+                            float rimBand = exp(-d / max(1.2, tubeW)) * lipFadeW;
+                            float wrapAmt = power * rimBand * focus * pastelGuard * smallGlow * (0.38 + 0.44 * wrapCurve) * (0.58 + 0.42 * sceneHot) * (1.0 - veil * 0.45);
                             scene = mix(scene, rimTint, wrapAmt);
-                            light = power * rimTint * peak((d - 1.4) / max(3.8, tubeW)) * (0.15 + 0.32 * sceneHot) * (0.42 + 0.58 * focus) * (0.68 + 0.42 * turn) * pastelGuard;
-                            finish = power * focus * (0.20 + 0.32 * sceneHot + 0.20 * turn);
+                            light = power * rimTint * peak((d - 1.4 * rimScale) / max(1.8, tubeW)) * smallGlow * (0.15 + 0.32 * sceneHot) * (0.42 + 0.58 * focus) * (0.68 + 0.42 * turn) * pastelGuard;
+                            finish = power * focus * smallGlow * (0.20 + 0.32 * sceneHot + 0.20 * turn);
                         }
                     }
 
+                    // Keep dark-mode panes legible even at high opacity (50..100%) by shifting
+                    // from airy crystal glaze at low veil toward deep smoked glass at high veil.
+                    float darkSmoke = max(frostLevel * 0.72, smoothstep(0.25, 0.80, veil) * 0.88);
                     float3 veilCol = darkMode > 0.5
-                        ? mix(float3(0.984, 0.984, 0.996), float3(0.11, 0.17, 0.29), frostLevel * 0.72)
+                        ? mix(float3(0.984, 0.984, 0.996), float3(0.09, 0.15, 0.26), darkSmoke)
                         : float3(0.980, 0.988, 1.000);
                     rgb = mix(scene, veilCol, veil) + light;
 
@@ -442,22 +452,23 @@ public final class GlassOptics {
                         float pixel = 1.0 / density;
                         float specBroad = pow(clamp(abs(dot(n, localLightDir) + along * 0.22), 0.0, 1.0), 5.5);
                         float specPin = pow(clamp(abs(dot(n, localLightDir) + along * 0.18), 0.0, 1.0), 20.0);
-                        float cushionW = mix(2.2, 5.6, clamp(0.25 + 0.45 * turn + 0.30 * sceneHot, 0.0, 1.0));
-                        float lipFade = 1.0 - smoothstep(7.0, 16.0, d);
-                        float innerGlow = exp(-d / cushionW) * lipFade;
-                        float contact = (d - 1.35) / max(0.62 * pixel, 0.90);
-                        float line = (d - 0.60) / max(0.55 * pixel, 0.58);
+                        float cushionW = mix(2.2, 5.6, clamp(0.25 + 0.45 * turn + 0.30 * sceneHot, 0.0, 1.0)) * mix(0.30, 1.0, compactScale);
+                        float lipFade = 1.0 - smoothstep(mix(2.2, 7.0, compactScale), mix(5.5, 16.0, compactScale), d);
+                        float innerGlow = exp(-d / max(1.0, cushionW)) * lipFade;
+                        float contact = (d - 1.35) / max(0.62 * pixel, 0.88);
+                        float line = (d - 0.56) / max(0.50 * pixel, 0.52);
                         float linePeak = exp(-line * line);
-                        float shadeCut = (0.035 + 0.065 * max(0.0, n.y)) * (1.0 - 0.55 * sceneHot) * exp(-contact * contact);
+                        float shadeCut = (0.035 + 0.065 * max(0.0, n.y)) * mix(1.42, 1.0, compactScale) * (1.0 - 0.55 * sceneHot * compactScale) * exp(-contact * contact);
                         rgb *= 1.0 - shadeCut;
                         float tintRimBoost = tintRgba.a > 0.001 ? 0.30 : 0.0;
-                        float hairline = linePeak * clamp(0.12 + tintRimBoost + 0.14 * max(0.0, -n.y) + 0.44 * bgBright + 0.48 * specBroad * (0.32 + 0.68 * sceneHot) + 0.38 * specPin * (0.38 + 0.62 * bgBright) + finish, 0.0, 0.98);
-                        float cushion = innerGlow * pastelGuard * (0.022 + 0.13 * sceneHot * (0.42 + 0.58 * turn) + 0.08 * specBroad * (0.28 + 0.72 * bgBright));
+                        float brightLine = bgBright * mix(0.45 + 0.55 * pastelGuard, 1.0, compactScale);
+                        float hairline = linePeak * clamp(0.14 + tintRimBoost + 0.14 * max(0.0, -n.y) + 0.42 * brightLine + 0.50 * specBroad * (0.32 + 0.68 * sceneHot) + 0.38 * specPin * (0.38 + 0.62 * bgBright) + finish, 0.0, 0.98);
+                        float cushion = innerGlow * pastelGuard * mix(0.28, 1.0, compactScale) * (0.022 + 0.13 * sceneHot * (0.42 + 0.58 * turn) + 0.08 * specBroad * (0.28 + 0.72 * bgBright));
                         float3 specColor = tintRgba.a > 0.001
                             ? mix(float3(1.0), clamp(tintRgba.rgb * 1.45 + 0.35, 0.0, 1.0), 0.35)
                             : mix(float3(1.0), clamp(rimTint * 1.18 + 0.14, 0.0, 1.0), 0.66 * power * focus);
                         rgb = mix(rgb, specColor, clamp(hairline + cushion, 0.0, 0.96));
-                        rgb += specColor * (specPin * linePeak * (0.26 + 0.38 * sceneHot) * (1.0 - veil * 0.32));
+                        rgb += specColor * (specPin * linePeak * (0.24 + 0.36 * sceneHot) * mix(0.65, 1.0, compactScale) * (1.0 - veil * 0.32));
                     }
                 } else {
                     // Exact Prism selection() / knob() crystal lens (clear refracting rim + luminous core, ZERO shell!)
@@ -520,8 +531,9 @@ public final class GlassOptics {
                 float2 sz = bounds.zw / density;
                 float cy = sz.y * 0.5;
                 float2 h = float2(24.0, 15.8);
-                float left = h.x;
-                float right = max(left + 1.0, sz.x - h.x);
+                float padX = 8.0;
+                float left = h.x + padX;
+                float right = max(left + 1.0, sz.x - h.x - padX);
                 float at = mix(left, right, value);
                 float2 thumb = float2(at, cy);
                 float2 a = p - thumb;

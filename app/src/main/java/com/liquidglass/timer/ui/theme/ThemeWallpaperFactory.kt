@@ -8,7 +8,6 @@ import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import com.liquidglass.timer.model.LiquidThemePalette
 
@@ -233,13 +232,6 @@ object ThemeWallpaperFactory {
 
 @Composable
 fun rememberThemeWallpaper(palette: LiquidThemePalette): Bitmap? {
-    val wallpaper = remember(palette) { ThemeWallpaperFactory.createWallpaper(palette) }
-    DisposableEffect(wallpaper) {
-        onDispose {
-            if (wallpaper != null && !wallpaper.isRecycled) {
-                wallpaper.recycle()
-            }
-        }
-    }
-    return wallpaper
+    // Allow ART to reclaim superseded wallpapers safely once async scene crossfades finish.
+    return remember(palette) { ThemeWallpaperFactory.createWallpaper(palette) }
 }

@@ -66,6 +66,7 @@ fun VibrationCustomizerSheet(
     visible: Boolean,
     initialTimings: List<Long>,
     intensityPercent: Int,
+    scrimAlphaScale: Float = 1f,
     onLiveTouchStart: () -> Unit,
     onLiveTouchEnd: () -> Unit,
     onPlayCustom: (List<Long>) -> Unit,
@@ -116,6 +117,8 @@ fun VibrationCustomizerSheet(
     GlassomSheet(
         visible = visible,
         title = "진동 커스터마이저",
+        maxHeightFraction = 0.62f,
+        scrimAlphaScale = scrimAlphaScale,
         onDismiss = {
             onLiveTouchEnd()
             onDismiss()
@@ -126,6 +129,62 @@ fun VibrationCustomizerSheet(
                 contentDescription = "닫기",
                 modifier = Modifier.size(22.dp)
             )
+        },
+        footer = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                GlassomButton(
+                    text = "지우기",
+                    onClick = {
+                        onLiveTouchEnd()
+                        recordedBeats.clear()
+                        hasStartedFresh = true
+                        lastReleaseRealtime = 0L
+                    },
+                    variant = GlassomButtonVariant.Default,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = "지우기",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
+
+                GlassomButton(
+                    text = "듣기",
+                    onClick = {
+                        val timings = currentTimings()
+                        if (timings.size >= 2) onPlayCustom(timings)
+                    },
+                    enabled = recordedBeats.isNotEmpty(),
+                    variant = GlassomButtonVariant.Default,
+                    modifier = Modifier.weight(1f),
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.PlayArrow,
+                            contentDescription = "미리듣기",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
+
+                GlassomButton(
+                    text = "저장",
+                    onClick = {
+                        val timings = currentTimings()
+                        if (timings.size >= 2) {
+                            onLiveTouchEnd()
+                            onSave(timings)
+                        }
+                    },
+                    enabled = recordedBeats.isNotEmpty(),
+                    variant = GlassomButtonVariant.Primary,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     ) {
         Text(
@@ -233,61 +292,6 @@ fun VibrationCustomizerSheet(
                     color = palette.muted
                 )
             }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            GlassomButton(
-                text = "지우기",
-                onClick = {
-                    onLiveTouchEnd()
-                    recordedBeats.clear()
-                    hasStartedFresh = true
-                    lastReleaseRealtime = 0L
-                },
-                variant = GlassomButtonVariant.Default,
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Outlined.Refresh,
-                        contentDescription = "지우기",
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            )
-
-            GlassomButton(
-                text = "듣기",
-                onClick = {
-                    val timings = currentTimings()
-                    if (timings.size >= 2) onPlayCustom(timings)
-                },
-                enabled = recordedBeats.isNotEmpty(),
-                variant = GlassomButtonVariant.Default,
-                modifier = Modifier.weight(1f),
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Outlined.PlayArrow,
-                        contentDescription = "미리듣기",
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            )
-
-            GlassomButton(
-                text = "저장",
-                onClick = {
-                    val timings = currentTimings()
-                    if (timings.size >= 2) {
-                        onLiveTouchEnd()
-                        onSave(timings)
-                    }
-                },
-                enabled = recordedBeats.isNotEmpty(),
-                variant = GlassomButtonVariant.Primary,
-                modifier = Modifier.weight(1f)
-            )
         }
     }
 }

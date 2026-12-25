@@ -21,6 +21,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -524,15 +525,21 @@ fun MathMissionPanel(
             listOf("7", "8", "9"),
             listOf("DEL", "0", "OK")
         )
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        // Keypad inside GlassomCard so LocalGlassomLayerDepth > 0 and Default
+        // keys take the optical glassomPane path (Layer 2 nested frost).
+        GlassomCard(
+            compact = true,
+            contentPadding = PaddingValues(12.dp)
         ) {
-            rows.forEach { row ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                rows.forEach { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                     row.forEach { key ->
                         val isOk = key == "OK"
                         val isDel = key == "DEL"
@@ -574,6 +581,7 @@ fun MathMissionPanel(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -775,6 +783,7 @@ fun NfcTagRegisterSheet(
     visible: Boolean,
     initialUid: String?,
     initialName: String,
+    scrimAlphaScale: Float = 1f,
     onSave: (uid: String?, name: String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -803,6 +812,8 @@ fun NfcTagRegisterSheet(
     GlassomSheet(
         visible = visible,
         title = "NFC 태그 등록",
+        maxHeightFraction = 0.62f,
+        scrimAlphaScale = scrimAlphaScale,
         onDismiss = onDismiss,
         closeIcon = {
             Icon(
@@ -810,6 +821,27 @@ fun NfcTagRegisterSheet(
                 contentDescription = "닫기",
                 modifier = Modifier.size(22.dp)
             )
+        },
+        footer = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                GlassomButton(
+                    text = "아무 태그 허용",
+                    onClick = { onSave(null, "") },
+                    variant = GlassomButtonVariant.Default,
+                    modifier = Modifier.weight(1f)
+                )
+
+                GlassomButton(
+                    text = "태그 저장",
+                    onClick = { onSave(scannedUid, tagName.trim()) },
+                    enabled = scannedUid != null,
+                    variant = GlassomButtonVariant.Primary,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     ) {
         Column(
@@ -860,26 +892,6 @@ fun NfcTagRegisterSheet(
                 placeholder = "태그 별명 (예: 화장실 거울, 현관문)",
                 onGlassSurface = false
             )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                GlassomButton(
-                    text = "아무 태그 허용",
-                    onClick = { onSave(null, "") },
-                    variant = GlassomButtonVariant.Default,
-                    modifier = Modifier.weight(1f)
-                )
-
-                GlassomButton(
-                    text = "태그 저장",
-                    onClick = { onSave(scannedUid, tagName.trim()) },
-                    enabled = scannedUid != null,
-                    variant = GlassomButtonVariant.Primary,
-                    modifier = Modifier.weight(1f)
-                )
-            }
         }
     }
 }

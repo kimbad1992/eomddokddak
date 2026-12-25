@@ -86,6 +86,22 @@ object AlarmRepository {
         return store?.nextId() ?: System.currentTimeMillis()
     }
 
+    fun nextGroupId(context: Context): Long {
+        initialize(context)
+        return store?.nextGroupId() ?: (System.currentTimeMillis() % 1_000_000L + 1000L)
+    }
+
+    /** Distinct groups present in the current alarms, ordered by first appearance. */
+    fun groups(): List<AlarmGroup> {
+        val seen = LinkedHashMap<Long, String>()
+        for (alarm in _alarms.value) {
+            if (alarm.isGrouped && !seen.containsKey(alarm.groupId)) {
+                seen[alarm.groupId] = alarm.groupName
+            }
+        }
+        return seen.map { (id, name) -> AlarmGroup(id, name) }
+    }
+
     fun getById(id: Long): AlarmItem? = _alarms.value.firstOrNull { it.id == id }
 
     fun upsert(alarm: AlarmItem) {
@@ -127,6 +143,60 @@ object AlarmRepository {
             mapped
         }
         return result
+    }
+
+    /**
+     * Enables or disables every alarm in [groupId] at once, applying the same
+     * runtime-state clearing as [setEnabled] when disabling. Returns the updated
+     * alarms in the group (empty when the group does not exist).
+     */
+    fun setGroupEnabled(groupId: Long, enabled: Boolean): List<AlarmItem> {
+        if (groupId == 0L) return emptyList()
+        var updated: List<AlarmItem> = emptyList()
+        _alarms.update { current ->
+            val mapped = current.map { item ->
+                if (item.groupId == groupId) {
+                    val next = item.copy(
+                        enabled = enabled,
+                        snoozeUntilEpochMillis = if (!enabled) null else item.snoozeUntilEpochMillis,
+                        snoozeUsedCount = if (!enabled) 0 else item.snoozeUsedCount,
+                        activeDeadlineEpochMillis = if (!enabled) null else item.activeDeadlineEpochMillis,
+                        firstTriggeredEpochMillis = if (!enabled) null else item.firstTriggeredEpochMillis
+                    )
+                    next
+                } else {
+                    item
+                }
+            }
+            updated = mapped.filter { it.groupId == groupId }
+            store?.saveAll(mapped)
+            mapped
+        }
+        return updated
+    }
+
+    /** Renames every alarm in [groupId] to [newName] (blank name ungroups them). */
+    fun renameGroup(groupId: Long, newName: String): List<AlarmItem> {
+        if (groupId == 0L) return emptyList()
+        var updated: List<AlarmItem> = emptyList()
+        _alarms.update { current ->
+            val mapped = current.map { item ->
+                if (item.groupId == groupId) {
+                    val next = if (newName.isBlank()) {
+                        item.copy(groupId = 0L, groupName = "")
+                    } else {
+                        item.copy(groupName = newName)
+                    }
+                    next
+                } else {
+                    item
+                }
+            }
+            updated = mapped.filter { it.groupId == groupId }
+            store?.saveAll(mapped)
+            mapped
+        }
+        return updated
     }
 
     fun updateRuntimeState(

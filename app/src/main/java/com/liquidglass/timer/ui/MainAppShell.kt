@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -52,12 +53,16 @@ import com.liquidglass.timer.alarm.AlarmLogEntry
 import com.liquidglass.timer.alarm.AlarmPermissionStatus
 import com.liquidglass.timer.alarm.AlarmPreviewConfig
 import com.liquidglass.timer.alarm.AlarmRingingActivity
+import com.liquidglass.timer.alarm.AlarmUndoToastState
+import com.liquidglass.timer.alarm.RestoredAlarmFocus
 import com.liquidglass.timer.model.LiquidThemePalette
 import com.liquidglass.timer.model.TimerUiState
 import com.liquidglass.timer.model.VibrationPattern
 import com.liquidglass.timer.ui.components.AlarmEditorSheet
 import com.liquidglass.timer.ui.components.AlarmWakeLogSheet
 import com.liquidglass.timer.ui.components.AppSettingsAndUpdateSheet
+import com.liquidglass.timer.ui.components.GlassomStatusToast
+import com.liquidglass.timer.ui.components.GlassomUndoDeleteToast
 import com.liquidglass.timer.ui.components.NfcTagRegisterSheet
 import com.liquidglass.timer.ui.components.VibrationCustomizerSheet
 import com.liquidglass.timer.ui.theme.rememberThemeWallpaper
@@ -121,7 +126,14 @@ fun MainAppShell(
     onCreateAlarmDraft: () -> AlarmItem,
     onSaveAlarm: (AlarmItem) -> Unit,
     onToggleAlarm: (Long, Boolean) -> Unit,
+    onToggleAlarmGroup: (Long, Boolean) -> Unit,
     onDeleteAlarm: (Long) -> Unit,
+    undoToastState: AlarmUndoToastState = AlarmUndoToastState(),
+    restoredHighlightTokens: Map<Long, Long> = emptyMap(),
+    latestRestoredFocus: RestoredAlarmFocus? = null,
+    onRestoreDeletedAlarm: () -> Unit = {},
+    onRestoreAllDeletedAlarms: () -> Unit = {},
+    onDismissDeletedAlarm: () -> Unit = {},
     onCancelAlarmSnooze: (Long) -> Unit,
     onTestRingAlarm: (AlarmItem) -> Unit,
     onToggleAlarmPreview: (AlarmPreviewConfig) -> Unit,
@@ -382,12 +394,14 @@ fun MainAppShell(
                             alarms = alarms,
                             wakeLogCount = alarmLogs.size,
                             permissionStatus = permissionStatus,
-                            statusBanner = alarmStatusBanner,
+                            restoredHighlightTokens = restoredHighlightTokens,
+                            latestRestoredFocus = latestRestoredFocus,
                             onOpenSettingsSheet = { showSettingsSheet = true },
                             onOpenWakeLogSheet = { showWakeLogSheet = true },
                             onOpenAlarmEditor = { alarm, isNew -> editingAlarm = alarm to isNew },
                             onCreateDraft = onCreateAlarmDraft,
                             onToggleAlarm = onToggleAlarm,
+                            onToggleGroup = onToggleAlarmGroup,
                             onDeleteAlarm = onDeleteAlarm,
                             onCancelSnooze = onCancelAlarmSnooze,
                             onTestRingAlarm = onTestRingAlarm
@@ -426,6 +440,31 @@ fun MainAppShell(
                 }
             )
         }
+
+        // Dedicated GlassomUI floating toasts (above GlassomPillNav, zero layout shift)
+        val toastModifier = Modifier
+            .align(Alignment.BottomCenter)
+            .navigationBarsPadding()
+            .padding(start = 16.dp, end = 16.dp, bottom = 92.dp)
+
+        GlassomStatusToast(
+            message = if (undoToastState.isVisible) null else alarmStatusBanner,
+            modifier = toastModifier
+        )
+
+        GlassomUndoDeleteToast(
+            state = undoToastState,
+            onUndoLatest = {
+                selectedTab = AppTab.ALARM
+                onRestoreDeletedAlarm()
+            },
+            onUndoAll = {
+                selectedTab = AppTab.ALARM
+                onRestoreAllDeletedAlarms()
+            },
+            onDismiss = onDismissDeletedAlarm,
+            modifier = toastModifier.fillMaxWidth()
+        )
 
         // ---- Translucent GlassomSheet Overlays (all inside GlassomBackdrop for real Role.DOCK refraction) ----
 
@@ -505,11 +544,21 @@ fun MainAppShell(
             initialAlarm = editingAlarm?.first,
             isNew = editingAlarm?.second ?: true,
             isPreviewing = isAlarmPreviewing,
+            existingAlarms = alarms,
+            existingGroups = remember(alarms) {
+                alarms.filter { it.isGrouped }
+                    .distinctBy { it.groupId }
+                    .map { com.liquidglass.timer.alarm.AlarmGroup(it.groupId, it.groupName) }
+            },
             externalCustomTimings = pendingAlarmCustomTimings,
             externalNfcSelection = pendingAlarmNfcSelection,
             onConsumeExternalUpdates = {
                 pendingAlarmCustomTimings = null
                 pendingAlarmNfcSelection = null
+            },
+            onSwitchToExistingAlarm = { existing ->
+                onStopAlarmPreview()
+                editingAlarm = existing to false
             },
             onRequestVibrationCustomizer = { timings, intensity ->
                 customizerRequest = Triple(CustomizerTarget.ALARM, timings, intensity)
@@ -563,6 +612,7 @@ fun MainAppShell(
             visible = vibReq != null,
             initialTimings = vibReq?.second ?: timerState.customVibrationTimings,
             intensityPercent = vibReq?.third ?: timerState.vibrationIntensity,
+            scrimAlphaScale = if (editingAlarm != null) 0.42f else 1f,
             onLiveTouchStart = {
                 when (vibReq?.first) {
                     CustomizerTarget.ALARM -> onAlarmLiveTouchStart(vibReq.third)
@@ -597,6 +647,7 @@ fun MainAppShell(
             visible = nfcReq != null,
             initialUid = nfcReq?.first,
             initialName = nfcReq?.second.orEmpty(),
+            scrimAlphaScale = if (editingAlarm != null) 0.42f else 1f,
             onSave = { uid, name ->
                 pendingAlarmNfcSelection = uid to name
                 nfcRegisterRequest = null

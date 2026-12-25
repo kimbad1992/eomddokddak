@@ -79,8 +79,12 @@ data class AlarmItem(
     val missionDifficulty: MissionDifficulty = MissionDifficulty.MEDIUM,
     val nfcTagUid: String? = null, // null = any NFC tag accepted
     val nfcTagName: String = "",
-    val firstTriggeredEpochMillis: Long? = null // First ring epoch of current snooze episode
+    val firstTriggeredEpochMillis: Long? = null, // First ring epoch of current snooze episode
+    val groupId: Long = 0L, // 0 = ungrouped; otherwise shared with other alarms in the same group
+    val groupName: String = ""
 ) {
+    val isGrouped: Boolean
+        get() = groupId != 0L && groupName.isNotBlank()
     val isRepeating: Boolean
         get() = repeatDays.isNotEmpty()
 
@@ -164,6 +168,12 @@ data class AlarmItem(
         val EVERY_DAY = setOf(1, 2, 3, 4, 5, 6, 7)
     }
 }
+
+/** A named set of alarms that can be enabled/disabled together (groupId 0 = ungrouped). */
+data class AlarmGroup(
+    val id: Long,
+    val name: String
+)
 
 data class AlarmPreviewConfig(
     val soundEnabled: Boolean,
