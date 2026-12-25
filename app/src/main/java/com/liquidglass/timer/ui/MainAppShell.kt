@@ -6,9 +6,13 @@ import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -48,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -319,7 +324,7 @@ fun MainAppShell(
                     }
 
                     Box {
-                        val count = alarmLogs.size.takeIf { selectedTab == AppTab.ALARM && it > 0 }
+                        val count = alarmLogs.size.takeIf { it > 0 }
                         GlassomIconButton(
                             contentDescription = if (count == null) "알람 기상 로그" else "기상 로그 ${count}건",
                             onClick = {
@@ -421,98 +426,119 @@ fun MainAppShell(
                 }
             }
 
-            // Tab Body
+            // Tab Body (directional horizontal slide + fade matching GlassomPillNav lens motion)
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = GlassomTokens.SpacingDp.PAGE_PAD.dp)
+                    .clipToBounds()
             ) {
                 AnimatedContent(
                     targetState = selectedTab,
-                    transitionSpec = { fadeIn(tween(200)).togetherWith(fadeOut(tween(150))) },
+                    transitionSpec = {
+                        val direction = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                        val enter = slideInHorizontally(
+                            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                            initialOffsetX = { fullWidth -> (fullWidth * 0.24f * direction).roundToInt() }
+                        ) + fadeIn(
+                            animationSpec = tween(durationMillis = 280, delayMillis = 40, easing = FastOutSlowInEasing)
+                        )
+                        val exit = slideOutHorizontally(
+                            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                            targetOffsetX = { fullWidth -> (-fullWidth * 0.18f * direction).roundToInt() }
+                        ) + fadeOut(
+                            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
+                        )
+                        (enter togetherWith exit).using(SizeTransform(clip = false))
+                    },
                     label = "app_tab_switch"
                 ) { tab ->
-                    when (tab) {
-                        AppTab.TIMER -> TimerTabContent(
-                            uiState = timerState,
-                            onHoursChange = onHoursChange,
-                            onMinutesChange = onMinutesChange,
-                            onSecondsChange = onSecondsChange,
-                            onPresetSelect = onPresetSelect,
-                            onVibrationIntensityChange = onVibrationIntensityChange,
-                            onSelectVibrationPattern = onSelectVibrationPattern,
-                            onOpenVibrationCustomizer = {
-                                customizerRequest = Triple(
-                                    CustomizerTarget.TIMER,
-                                    timerState.customVibrationTimings,
-                                    timerState.vibrationIntensity
-                                )
-                            },
-                            onTogglePreview = onTimerTogglePreview,
-                            onStartOrResume = onStartOrResume,
-                            onPause = onPause,
-                            onReset = onReset,
-                            onStopAlarm = onStopTimerAlarm,
-                            onAddOneMinute = onAddOneMinute
-                        )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = GlassomTokens.SpacingDp.PAGE_PAD.dp)
+                    ) {
+                        when (tab) {
+                            AppTab.TIMER -> TimerTabContent(
+                                uiState = timerState,
+                                onHoursChange = onHoursChange,
+                                onMinutesChange = onMinutesChange,
+                                onSecondsChange = onSecondsChange,
+                                onPresetSelect = onPresetSelect,
+                                onVibrationIntensityChange = onVibrationIntensityChange,
+                                onSelectVibrationPattern = onSelectVibrationPattern,
+                                onOpenVibrationCustomizer = {
+                                    customizerRequest = Triple(
+                                        CustomizerTarget.TIMER,
+                                        timerState.customVibrationTimings,
+                                        timerState.vibrationIntensity
+                                    )
+                                },
+                                onTogglePreview = onTimerTogglePreview,
+                                onStartOrResume = onStartOrResume,
+                                onPause = onPause,
+                                onReset = onReset,
+                                onStopAlarm = onStopTimerAlarm,
+                                onAddOneMinute = onAddOneMinute
+                            )
 
-                        AppTab.ALARM -> AlarmScreen(
-                            alarms = alarms,
-                            permissionStatus = permissionStatus,
-                            restoredHighlightTokens = restoredHighlightTokens,
-                            latestRestoredFocus = latestRestoredFocus,
-                            isSelectionMode = alarmSelectionMode,
-                            selectedAlarmIds = selectedAlarmIds,
-                            onEnterSelectionMode = { initialId ->
-                                if (alarms.isNotEmpty()) {
-                                    alarmSelectionMode = true
-                                    selectedAlarmIds = if (initialId != null) setOf(initialId) else emptySet()
-                                }
-                            },
-                            onToggleSelectAlarm = { id ->
-                                selectedAlarmIds = if (id in selectedAlarmIds) {
-                                    selectedAlarmIds - id
-                                } else {
-                                    selectedAlarmIds + id
-                                }
-                            },
-                            onToggleSelectGroup = { memberIds ->
-                                val groupSet = memberIds.toSet()
-                                val allSelected = groupSet.isNotEmpty() && groupSet.all { it in selectedAlarmIds }
-                                selectedAlarmIds = if (allSelected) {
-                                    selectedAlarmIds - groupSet
-                                } else {
-                                    selectedAlarmIds + groupSet
-                                }
-                            },
-                            onToggleSelectAll = {
-                                val allIds = alarms.map { it.id }.toSet()
-                                selectedAlarmIds = if (selectedAlarmIds.size == allIds.size) emptySet() else allIds
-                            },
-                            onExitSelectionMode = {
-                                alarmSelectionMode = false
-                                selectedAlarmIds = emptySet()
-                            },
-                            onDeleteSelected = {
-                                val targets = selectedAlarmIds
-                                alarmSelectionMode = false
-                                selectedAlarmIds = emptySet()
-                                if (targets.isNotEmpty()) {
-                                    onDeleteAlarms(targets)
-                                }
-                            },
-                            onOpenSettingsSheet = {
-                                permissionsInitially = true
-                                showSettingsSheet = true
-                            },
-                            onOpenAlarmEditor = { alarm, isNew -> editingAlarm = alarm to isNew },
-                            onCreateDraft = onCreateAlarmDraft,
-                            onToggleAlarm = onToggleAlarm,
-                            onToggleGroup = onToggleAlarmGroup,
-                            onMore = { moreAlarmId = it.id },
-                            onCancelSnooze = onCancelAlarmSnooze,
-                        )
+                            AppTab.ALARM -> AlarmScreen(
+                                alarms = alarms,
+                                permissionStatus = permissionStatus,
+                                restoredHighlightTokens = restoredHighlightTokens,
+                                latestRestoredFocus = latestRestoredFocus,
+                                isSelectionMode = alarmSelectionMode,
+                                selectedAlarmIds = selectedAlarmIds,
+                                onEnterSelectionMode = { initialId ->
+                                    if (alarms.isNotEmpty()) {
+                                        alarmSelectionMode = true
+                                        selectedAlarmIds = if (initialId != null) setOf(initialId) else emptySet()
+                                    }
+                                },
+                                onToggleSelectAlarm = { id ->
+                                    selectedAlarmIds = if (id in selectedAlarmIds) {
+                                        selectedAlarmIds - id
+                                    } else {
+                                        selectedAlarmIds + id
+                                    }
+                                },
+                                onToggleSelectGroup = { memberIds ->
+                                    val groupSet = memberIds.toSet()
+                                    val allSelected = groupSet.isNotEmpty() && groupSet.all { it in selectedAlarmIds }
+                                    selectedAlarmIds = if (allSelected) {
+                                        selectedAlarmIds - groupSet
+                                    } else {
+                                        selectedAlarmIds + groupSet
+                                    }
+                                },
+                                onToggleSelectAll = {
+                                    val allIds = alarms.map { it.id }.toSet()
+                                    selectedAlarmIds = if (selectedAlarmIds.size == allIds.size) emptySet() else allIds
+                                },
+                                onExitSelectionMode = {
+                                    alarmSelectionMode = false
+                                    selectedAlarmIds = emptySet()
+                                },
+                                onDeleteSelected = {
+                                    val targets = selectedAlarmIds
+                                    alarmSelectionMode = false
+                                    selectedAlarmIds = emptySet()
+                                    if (targets.isNotEmpty()) {
+                                        onDeleteAlarms(targets)
+                                    }
+                                },
+                                onOpenSettingsSheet = {
+                                    permissionsInitially = true
+                                    showSettingsSheet = true
+                                },
+                                onOpenAlarmEditor = { alarm, isNew -> editingAlarm = alarm to isNew },
+                                onCreateDraft = onCreateAlarmDraft,
+                                onToggleAlarm = onToggleAlarm,
+                                onToggleGroup = onToggleAlarmGroup,
+                                onMore = { moreAlarmId = it.id },
+                                onCancelSnooze = onCancelAlarmSnooze,
+                            )
+                        }
                     }
                 }
             }

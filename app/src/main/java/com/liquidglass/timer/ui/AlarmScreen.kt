@@ -549,15 +549,50 @@ private fun NextAlarmSummaryCard(
                     SelectModeEntryPill(onClick = onStartSelection)
                 }
             }
-            RemainingAlarmTime(nextTriggerMillis, nowMillis)
-            val clock = AlarmScheduleCalculator.formatClockFromEpoch(nextTriggerMillis)
-            Text(
-                text = if (nextAlarm.label.isBlank()) clock else "$clock · ${nextAlarm.label}",
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                color = palette.muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    RemainingAlarmTime(nextTriggerMillis, nowMillis)
+                    if (nextAlarm.label.isNotBlank()) {
+                        Text(
+                            text = nextAlarm.label,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                            color = palette.muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Text(
+                        text = AlarmScheduleCalculator.formatDateFromEpoch(nextTriggerMillis, nowMillis),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFeatureSettings = "tnum",
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = palette.muted,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = AlarmScheduleCalculator.formatClockFromEpoch(nextTriggerMillis),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontFeatureSettings = "tnum",
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = palette.ink.copy(alpha = 0.88f),
+                        maxLines = 1
+                    )
+                }
+            }
             if (nextAlarm.hasMemo) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -620,9 +655,11 @@ private fun RemainingAlarmTime(triggerMillis: Long, nowMillis: Long) {
     val measurer = rememberTextMeasurer()
     val style = MaterialTheme.typography.headlineMedium.copy(lineHeight = 1.4.em)
     val density = LocalDensity.current
-    // Choose a layout for the longest weekly countdown, never for the changing minute.
-    val widest = remember(measurer, style) {
-        measurer.measure(alarmHeadline("6일 23시간 59분 후"), style, softWrap = false).size.width
+    val hasDays = ((triggerMillis - nowMillis).coerceAtLeast(0L) + 59_999L) / 60_000L >= 24 * 60
+    val worstSample = if (hasDays) "6일 23시간 59분 후" else "23시간 59분 후"
+    // Choose a layout for the longest countdown with the same unit structure, never for the changing minute.
+    val widest = remember(measurer, style, worstSample) {
+        measurer.measure(alarmHeadline(worstSample), style, softWrap = false).size.width
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val split = density.fontScale >= 1.3f || widest > constraints.maxWidth

@@ -223,5 +223,11 @@ class AlarmScheduleCalculatorTest {
 
         val alarm = AlarmItem(id = 1L, hour = 7, minute = 50, deadlineOffsetMinutes = 20)
         assertEquals("오전 8:10", alarm.formattedDeadlineClock)
+
+        val dec26 = ZonedDateTime.of(2026, 12, 26, 8, 0, 0, 0, seoul).toInstant().toEpochMilli()
+        val dec25 = ZonedDateTime.of(2026, 12, 25, 23, 0, 0, 0, seoul).toInstant().toEpochMilli()
+        val jan1NextYear = ZonedDateTime.of(2027, 1, 1, 7, 30, 0, 0, seoul).toInstant().toEpochMilli()
+        assertEquals("12월 26일 (토)", AlarmScheduleCalculator.formatDateFromEpoch(dec26, dec25, seoul))
+        assertEquals("2027년 1월 1일 (금)", AlarmScheduleCalculator.formatDateFromEpoch(jan1NextYear, dec25, seoul))
     }
 }
