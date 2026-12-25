@@ -13,7 +13,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -22,7 +21,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -33,18 +31,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Backspace
-import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Nfc
-import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.material.icons.automirrored.outlined.Backspace
+import androidx.compose.material.icons.automirrored.outlined.DirectionsWalk
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Nfc
+import androidx.compose.material.icons.outlined.Vibration
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -61,10 +58,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -72,16 +68,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.liquidglass.timer.alarm.AlarmItem
 import com.liquidglass.timer.alarm.mission.MathMissionGenerator
 import com.liquidglass.timer.alarm.mission.MemoryMissionGenerator
 import com.liquidglass.timer.alarm.mission.NfcMissionHelper
 import com.liquidglass.timer.alarm.mission.ShakeMissionTracker
 import com.liquidglass.timer.alarm.mission.StepMissionTracker
-import com.liquidglass.timer.ui.theme.LiquidColors
-import com.liquidglass.timer.ui.theme.LocalLiquidAccent
+import dev.glassomui.GlassOptics
+import dev.glassomui.GlassomButton
+import dev.glassomui.GlassomButtonVariant
+import dev.glassomui.GlassomCard
+import dev.glassomui.GlassomInputPill
+import dev.glassomui.GlassomSheet
+import dev.glassomui.GlassomTokens
+import dev.glassomui.LocalGlassomPalette
+import dev.glassomui.glassomPane
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -103,7 +104,7 @@ fun NfcMissionPanel(
     onMissionCompleted: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = LocalLiquidAccent.current
+    val palette = LocalGlassomPalette.current
     val context = LocalContext.current
     val view = LocalView.current
     val activity = remember(context) { context.findActivity() }
@@ -141,9 +142,7 @@ fun NfcMissionPanel(
             }
         }
         onDispose {
-            if (activity != null) {
-                NfcMissionHelper.disableReaderMode(activity)
-            }
+            if (activity != null) NfcMissionHelper.disableReaderMode(activity)
         }
     }
 
@@ -158,11 +157,11 @@ fun NfcMissionPanel(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val center = Offset(size.width / 2f, size.height / 2f)
                 val maxR = size.minDimension * 0.48f
+                val ringColor = if (feedbackIsError) palette.danger else palette.progress
                 for (i in 0 until 2) {
                     val p = (radarPhase + i * 0.5f) % 1f
                     drawCircle(
-                        color = (if (feedbackIsError) LiquidColors.AlarmCoral else accent.primary)
-                            .copy(alpha = (1f - p) * 0.45f),
+                        color = ringColor.copy(alpha = (1f - p) * 0.45f),
                         radius = maxR * (0.35f + 0.65f * p),
                         center = center,
                         style = Stroke(width = 2.5.dp.toPx())
@@ -170,17 +169,18 @@ fun NfcMissionPanel(
                 }
             }
 
-            LiquidGlassSurface(
-                modifier = Modifier.size(96.dp),
-                cornerRadius = 48.dp,
-                accentColor = if (feedbackIsError) LiquidColors.AlarmCoral else accent.primary,
-                isActive = true
+            Box(
+                modifier = Modifier
+                    .size(96.dp)
+                    .glassomPane(radiusDp = GlassomTokens.RadiusDp.PILL.dp, role = GlassOptics.Role.PANE)
+                    .clip(CircleShape),
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Nfc,
+                    imageVector = Icons.Outlined.Nfc,
                     contentDescription = "NFC 태그 스캔",
-                    tint = if (feedbackIsError) LiquidColors.AlarmCoral else accent.primary,
-                    modifier = Modifier.size(46.dp)
+                    tint = if (feedbackIsError) palette.danger else palette.progress,
+                    modifier = Modifier.size(44.dp)
                 )
             }
         }
@@ -194,7 +194,7 @@ fun NfcMissionPanel(
                 "'${alarm.nfcTagName.ifBlank { alarm.nfcTagUid }}' 태그를 대세요"
             },
             style = MaterialTheme.typography.titleMedium,
-            color = accent.textPrimary,
+            color = palette.ink,
             textAlign = TextAlign.Center
         )
 
@@ -209,30 +209,21 @@ fun NfcMissionPanel(
         Text(
             text = statusMsg,
             style = MaterialTheme.typography.bodyMedium,
-            color = if (feedbackIsError) LiquidColors.AlarmCoral else accent.textSecondary,
+            color = if (feedbackIsError) palette.danger else palette.muted,
             textAlign = TextAlign.Center
         )
 
         if (!nfcSupported || isTestSimulation) {
             Spacer(modifier = Modifier.height(14.dp))
-            LiquidGlassButton(
+            GlassomButton(
+                text = "NFC 태그 인식 시뮬레이션 (테스트)",
                 onClick = {
                     onUserActive()
                     view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                     onMissionCompleted()
                 },
-                cornerRadius = 22.dp,
-                accentColor = accent.primary,
-                isActive = true,
-                luminousFill = true,
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)
-            ) {
-                Text(
-                    text = "NFC 태그 인식 시뮬레이션 (테스트)",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = accent.onPrimary
-                )
-            }
+                variant = GlassomButtonVariant.Primary
+            )
         }
     }
 }
@@ -246,7 +237,6 @@ fun WalkStepsMissionPanel(
     onMissionCompleted: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = LocalLiquidAccent.current
     val context = LocalContext.current
     val view = LocalView.current
     val safeTarget = targetSteps.coerceAtLeast(5)
@@ -268,9 +258,7 @@ fun WalkStepsMissionPanel(
     }
 
     DisposableEffect(context) {
-        val tracker = StepMissionTracker(context) {
-            addSteps(1)
-        }
+        val tracker = StepMissionTracker(context) { addSteps(1) }
         tracker.start()
         onDispose { tracker.stop() }
     }
@@ -280,7 +268,7 @@ fun WalkStepsMissionPanel(
         target = safeTarget,
         unitLabel = "걸음",
         instruction = "자리에서 일어나 걸으면 해제됩니다",
-        icon = Icons.AutoMirrored.Rounded.DirectionsWalk,
+        icon = Icons.AutoMirrored.Outlined.DirectionsWalk,
         showSimulateButton = isTestSimulation,
         simulateLabel = "+5걸음 테스트",
         onSimulateClick = { addSteps(5) },
@@ -318,9 +306,7 @@ fun ShakeMissionPanel(
     }
 
     DisposableEffect(context) {
-        val tracker = ShakeMissionTracker(context) {
-            addShakes(1)
-        }
+        val tracker = ShakeMissionTracker(context) { addShakes(1) }
         tracker.start()
         onDispose { tracker.stop() }
     }
@@ -330,7 +316,7 @@ fun ShakeMissionPanel(
         target = safeTarget,
         unitLabel = "회",
         instruction = "휴대폰을 힘껏 흔들어 해제하세요",
-        icon = Icons.Rounded.Vibration,
+        icon = Icons.Outlined.Vibration,
         showSimulateButton = isTestSimulation,
         simulateLabel = "+5회 테스트",
         onSimulateClick = { addShakes(5) },
@@ -344,13 +330,13 @@ private fun SensorProgressMissionBody(
     target: Int,
     unitLabel: String,
     instruction: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     showSimulateButton: Boolean,
     simulateLabel: String,
     onSimulateClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = LocalLiquidAccent.current
+    val palette = LocalGlassomPalette.current
     val progress by animateFloatAsState(
         targetValue = (current.toFloat() / target.toFloat()).coerceIn(0f, 1f),
         animationSpec = tween(180),
@@ -362,19 +348,21 @@ private fun SensorProgressMissionBody(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier.size(204.dp),
+            modifier = Modifier
+                .size(204.dp)
+                .glassomPane(radiusDp = GlassomTokens.RadiusDp.PILL.dp, role = GlassOptics.Role.PANE)
+                .clip(CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val stroke = 12.dp.toPx()
-                val inset = stroke / 2f + 6.dp.toPx()
+                val inset = stroke / 2f + 10.dp.toPx()
                 val d = size.minDimension - inset * 2f
                 val arcSize = Size(d, d)
                 val topLeft = Offset(inset, inset)
-                val center = Offset(size.width / 2f, size.height / 2f)
 
                 drawArc(
-                    color = accent.textPrimary.copy(alpha = 0.12f),
+                    color = palette.border,
                     startAngle = -90f,
                     sweepAngle = 360f,
                     useCenter = false,
@@ -385,12 +373,7 @@ private fun SensorProgressMissionBody(
 
                 if (progress > 0.005f) {
                     drawArc(
-                        brush = Brush.sweepGradient(
-                            0f to accent.primary,
-                            0.5f to accent.secondary,
-                            1f to accent.primary,
-                            center = center
-                        ),
+                        color = palette.progress,
                         startAngle = -90f,
                         sweepAngle = 360f * progress,
                         useCenter = false,
@@ -405,8 +388,8 @@ private fun SensorProgressMissionBody(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = accent.primary,
-                    modifier = Modifier.size(30.dp)
+                    tint = palette.progress,
+                    modifier = Modifier.size(28.dp)
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
@@ -416,12 +399,12 @@ private fun SensorProgressMissionBody(
                         fontWeight = FontWeight.SemiBold,
                         fontFeatureSettings = "tnum"
                     ),
-                    color = accent.textPrimary
+                    color = palette.ink
                 )
                 Text(
                     text = unitLabel,
                     style = MaterialTheme.typography.labelMedium,
-                    color = accent.textSecondary
+                    color = palette.muted
                 )
             }
         }
@@ -431,30 +414,22 @@ private fun SensorProgressMissionBody(
         Text(
             text = instruction,
             style = MaterialTheme.typography.titleMedium,
-            color = accent.textPrimary,
+            color = palette.ink,
             textAlign = TextAlign.Center
         )
 
         if (showSimulateButton) {
             Spacer(modifier = Modifier.height(12.dp))
-            LiquidGlassButton(
+            GlassomButton(
+                text = simulateLabel,
                 onClick = onSimulateClick,
-                cornerRadius = 20.dp,
-                accentColor = accent.primary,
-                isActive = true,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
-            ) {
-                Text(
-                    text = simulateLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = accent.textPrimary
-                )
-            }
+                variant = GlassomButtonVariant.Primary
+            )
         }
     }
 }
 
-/** 4. Math Problem Mission with Built-in Lockscreen Keypad */
+/** 4. Math Problem Mission with 44dp+ Lockscreen Keypad */
 @Composable
 fun MathMissionPanel(
     alarm: AlarmItem,
@@ -462,7 +437,7 @@ fun MathMissionPanel(
     onMissionCompleted: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = LocalLiquidAccent.current
+    val palette = LocalGlassomPalette.current
     val view = LocalView.current
 
     val problems = remember(alarm.id, alarm.missionDifficulty) {
@@ -506,18 +481,15 @@ fun MathMissionPanel(
         Text(
             text = "수학 미션 · ${currentIndex + 1} / ${problems.size}",
             style = MaterialTheme.typography.labelLarge,
-            color = accent.primary
+            color = palette.accent
         )
         Spacer(modifier = Modifier.height(8.dp))
 
-        LiquidGlassSurface(
-            modifier = Modifier.fillMaxWidth(),
-            cornerRadius = 22.dp,
-            accentColor = if (wrongFlash) LiquidColors.AlarmCoral else accent.primary,
-            isActive = wrongFlash,
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        GlassomCard(compact = true) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 Text(
                     text = "${problem.expression} =",
                     style = MaterialTheme.typography.headlineMedium.copy(
@@ -525,7 +497,7 @@ fun MathMissionPanel(
                         fontWeight = FontWeight.Medium,
                         fontFeatureSettings = "tnum"
                     ),
-                    color = accent.textPrimary
+                    color = palette.ink
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
@@ -539,14 +511,13 @@ fun MathMissionPanel(
                         fontWeight = FontWeight.Bold,
                         fontFeatureSettings = "tnum"
                     ),
-                    color = if (wrongFlash) LiquidColors.AlarmCoral else accent.primary
+                    color = if (wrongFlash) palette.danger else palette.progress
                 )
             }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Built-in 4x3 Numeric Keypad
         val rows = listOf(
             listOf("1", "2", "3"),
             listOf("4", "5", "6"),
@@ -565,7 +536,8 @@ fun MathMissionPanel(
                     row.forEach { key ->
                         val isOk = key == "OK"
                         val isDel = key == "DEL"
-                        LiquidGlassButton(
+                        GlassomButton(
+                            text = if (isOk) "확인" else if (isDel) "지움" else key,
                             onClick = {
                                 onUserActive()
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -575,38 +547,30 @@ fun MathMissionPanel(
                                     else -> if (input.length < 5) input += key
                                 }
                             },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp),
-                            cornerRadius = 16.dp,
-                            accentColor = if (isOk) accent.primary else Color.Transparent,
-                            isActive = isOk,
-                            luminousFill = isOk,
-                            contentPadding = PaddingValues(0.dp)
-                        ) {
-                            when {
-                                isDel -> Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Backspace,
-                                    contentDescription = "지우기",
-                                    tint = accent.textSecondary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                isOk -> Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = "확인",
-                                    tint = accent.onPrimary,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                else -> Text(
-                                    text = key,
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontSize = 20.sp,
-                                        fontWeight = FontWeight.Medium
-                                    ),
-                                    color = accent.textPrimary
-                                )
+                            variant = if (isOk) GlassomButtonVariant.Primary else GlassomButtonVariant.Default,
+                            modifier = Modifier.weight(1f).height(50.dp),
+                            leadingIcon = when {
+                                isDel -> {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Outlined.Backspace,
+                                            contentDescription = "지우기",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                isOk -> {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Check,
+                                            contentDescription = "확인",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                else -> null
                             }
-                        }
+                        )
                     }
                 }
             }
@@ -622,7 +586,7 @@ fun MemoryMissionPanel(
     onMissionCompleted: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = LocalLiquidAccent.current
+    val palette = LocalGlassomPalette.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
 
@@ -631,7 +595,7 @@ fun MemoryMissionPanel(
     }
     var roundIndex by remember { mutableIntStateOf(0) }
     var attemptSeed by remember { mutableIntStateOf(0) }
-    var currentRound by remember(roundIndex, attemptSeed, alarm.missionDifficulty) {
+    val currentRound by remember(roundIndex, attemptSeed, alarm.missionDifficulty) {
         mutableStateOf(MemoryMissionGenerator.generateRound(alarm.missionDifficulty))
     }
     var isMemorizePhase by remember(roundIndex, attemptSeed) { mutableStateOf(true) }
@@ -651,7 +615,7 @@ fun MemoryMissionPanel(
         Text(
             text = "기억력 미션 · 라운드 ${roundIndex + 1} / $totalRounds",
             style = MaterialTheme.typography.labelLarge,
-            color = accent.primary
+            color = palette.accent
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
@@ -661,7 +625,7 @@ fun MemoryMissionPanel(
                 else -> "기억한 타일을 모두 누르세요 (${matchedTiles.size}/${currentRound.targetIndices.size})"
             },
             style = MaterialTheme.typography.bodyMedium,
-            color = if (wrongTile != null) LiquidColors.AlarmCoral else accent.textSecondary
+            color = if (wrongTile != null) palette.danger else palette.muted
         )
 
         Spacer(modifier = Modifier.height(14.dp))
@@ -683,16 +647,19 @@ fun MemoryMissionPanel(
                         val isWrong = wrongTile == idx
                         val lit = (isMemorizePhase && isTarget) || isMatched
 
-                        val tileColor = when {
-                            isWrong -> LiquidColors.AlarmCoral
-                            lit -> accent.primary
-                            else -> Color.Transparent
-                        }
-
-                        LiquidGlassSurface(
+                        val tileShape = RoundedCornerShape(GlassomTokens.RadiusDp.CONTROL.dp)
+                        Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .aspectRatio(1f)
+                                .clip(tileShape)
+                                .background(
+                                    when {
+                                        isWrong -> palette.danger
+                                        lit -> palette.progress
+                                        else -> palette.tonal
+                                    }
+                                )
                                 .clickable(
                                     enabled = !isMemorizePhase && wrongTile == null && !isMatched,
                                     interactionSource = remember { MutableInteractionSource() },
@@ -722,12 +689,8 @@ fun MemoryMissionPanel(
                                             attemptSeed += 1
                                         }
                                     }
-                                },
-                            cornerRadius = 16.dp,
-                            accentColor = tileColor,
-                            isActive = lit || isWrong,
-                            luminousFill = lit || isWrong
-                        ) {}
+                                }
+                        )
                     }
                 }
             }
@@ -735,30 +698,25 @@ fun MemoryMissionPanel(
     }
 }
 
-/** 5-Second Continuous Hold Emergency Bypass Safety Hatch */
+/** 5-Second Continuous Hold Emergency Bypass Safety Hatch (48dp >= 44dp) */
 @Composable
 fun EmergencyBypassHoldButton(
     onEmergencyDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = LocalLiquidAccent.current
+    val palette = LocalGlassomPalette.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
 
     var isHolding by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
 
-    val shape = RoundedCornerShape(22.dp)
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(46.dp)
-            .clip(shape)
-            .background(
-                if (accent.isLight) Color.Black.copy(alpha = 0.06f)
-                else Color.White.copy(alpha = 0.08f)
-            )
-            .border(1.dp, accent.textMuted.copy(alpha = 0.35f), shape)
+            .height(48.dp)
+            .glassomPane(radiusDp = GlassomTokens.RadiusDp.PILL.dp, role = GlassOptics.Role.PANE)
+            .clip(CircleShape)
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -795,229 +753,132 @@ fun EmergencyBypassHoldButton(
                     .align(Alignment.CenterStart)
                     .fillMaxHeight()
                     .fillMaxWidth(progress)
-                    .background(LiquidColors.AlarmCoral.copy(alpha = 0.45f))
+                    .background(palette.danger.copy(alpha = 0.55f))
             )
         }
 
         val secondsLeft = ((1f - progress) * 5f).toInt().coerceAtLeast(1)
         Text(
-            text = if (isHolding) {
-                "비상 해제 중... ${secondsLeft}초 유지"
-            } else {
-                "비상 해제 (5초 길게 누르기)"
-            },
-            style = MaterialTheme.typography.labelMedium,
-            color = if (isHolding) Color.White else accent.textSecondary
+            text = if (isHolding) "비상 해제 중... ${secondsLeft}초 유지" else "비상 해제 (5초 길게 누르기)",
+            style = MaterialTheme.typography.labelLarge,
+            color = palette.ink
         )
     }
 }
 
-/** Dialog inside AlarmEditor to scan and bind a specific NFC tag UID */
+/**
+ * GlassomUI 3.4.0 NFC Tag Registration Sheet (`GlassomSheet`, Role.DOCK):
+ * Scans and binds a specific NFC tag UID without an opaque system Dialog.
+ */
 @Composable
-fun NfcTagRegisterDialog(
+fun NfcTagRegisterSheet(
+    visible: Boolean,
     initialUid: String?,
     initialName: String,
     onSave: (uid: String?, name: String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val accent = LocalLiquidAccent.current
+    val palette = LocalGlassomPalette.current
     val context = LocalContext.current
     val view = LocalView.current
     val activity = remember(context) { context.findActivity() }
     val nfcSupported = remember(context) { NfcMissionHelper.isNfcSupported(context) }
 
-    var scannedUid by remember { mutableStateOf(initialUid) }
-    var tagName by remember { mutableStateOf(initialName) }
+    var scannedUid by remember(initialUid, visible) { mutableStateOf(initialUid) }
+    var tagName by remember(initialName, visible) { mutableStateOf(initialName) }
 
-    DisposableEffect(activity) {
-        if (activity != null && nfcSupported) {
+    DisposableEffect(activity, visible) {
+        if (visible && activity != null && nfcSupported) {
             NfcMissionHelper.enableReaderMode(activity) { uid ->
                 view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                 scannedUid = uid
-                if (tagName.isBlank()) {
-                    tagName = "내 NFC 태그"
-                }
+                if (tagName.isBlank()) tagName = "내 NFC 태그"
             }
         }
         onDispose {
-            if (activity != null) {
-                NfcMissionHelper.disableReaderMode(activity)
-            }
+            if (activity != null) NfcMissionHelper.disableReaderMode(activity)
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    GlassomSheet(
+        visible = visible,
+        title = "NFC 태그 등록",
+        onDismiss = onDismiss,
+        closeIcon = {
+            Icon(
+                imageVector = Icons.Outlined.Close,
+                contentDescription = "닫기",
+                modifier = Modifier.size(22.dp)
+            )
+        }
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(
-                        if (accent.isLight) accent.cardGlassTop.copy(alpha = 0.97f)
-                        else accent.canvasTop.copy(alpha = 0.96f)
-                    )
+                    .size(76.dp)
+                    .clip(CircleShape)
+                    .background(if (scannedUid != null) palette.progress.copy(alpha = 0.20f) else palette.tonal),
+                contentAlignment = Alignment.Center
             ) {
-                LiquidGlassSurface(
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 28.dp,
-                    contentPadding = PaddingValues(20.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "NFC 태그 등록",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = accent.textPrimary
-                            )
-                            LiquidGlassButton(
-                                onClick = onDismiss,
-                                modifier = Modifier.size(34.dp),
-                                cornerRadius = 17.dp,
-                                contentPadding = PaddingValues(0.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "닫기",
-                                    tint = accent.textSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
+                Icon(
+                    imageVector = Icons.Outlined.Nfc,
+                    contentDescription = null,
+                    tint = palette.accent,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
 
-                        Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = when {
+                    scannedUid != null -> "인식된 UID: $scannedUid"
+                    nfcSupported -> "등록할 NFC 태그·교통카드를 휴대폰 뒷면에 대세요"
+                    else -> "현재 기기(에뮬레이터)는 NFC 하드웨어가 없습니다"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (scannedUid != null) palette.accent else palette.muted,
+                textAlign = TextAlign.Center
+            )
 
-                        LiquidGlassSurface(
-                            modifier = Modifier.size(80.dp),
-                            cornerRadius = 40.dp,
-                            accentColor = accent.primary,
-                            isActive = scannedUid != null
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Nfc,
-                                contentDescription = null,
-                                tint = accent.primary,
-                                modifier = Modifier.size(38.dp)
-                            )
-                        }
+            if (!nfcSupported) {
+                GlassomButton(
+                    text = "가상 NFC 태그 등록 (에뮬레이터용)",
+                    onClick = {
+                        scannedUid = "04:E0:DD:0C:DA:01"
+                        if (tagName.isBlank()) tagName = "화장실 NFC (가상)"
+                    },
+                    variant = GlassomButtonVariant.Default
+                )
+            }
 
-                        Spacer(modifier = Modifier.height(12.dp))
+            GlassomInputPill(
+                value = tagName,
+                onValueChange = { if (it.length <= 20) tagName = it },
+                placeholder = "태그 별명 (예: 화장실 거울, 현관문)",
+                onGlassSurface = false
+            )
 
-                        Text(
-                            text = if (scannedUid != null) {
-                                "인식된 UID: $scannedUid"
-                            } else if (nfcSupported) {
-                                "등록할 NFC 태그·교통카드를 휴대폰 뒷면에 대세요"
-                            } else {
-                                "현재 기기(에뮬레이터)는 NFC 하드웨어가 없습니다"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (scannedUid != null) accent.primary else accent.textSecondary,
-                            textAlign = TextAlign.Center
-                        )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                GlassomButton(
+                    text = "아무 태그 허용",
+                    onClick = { onSave(null, "") },
+                    variant = GlassomButtonVariant.Default,
+                    modifier = Modifier.weight(1f)
+                )
 
-                        if (!nfcSupported) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            LiquidGlassButton(
-                                onClick = {
-                                    scannedUid = "04:E0:DD:0C:DA:01"
-                                    if (tagName.isBlank()) tagName = "화장실 NFC (가상)"
-                                },
-                                cornerRadius = 18.dp,
-                                accentColor = accent.primary,
-                                isActive = true,
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                            ) {
-                                Text(
-                                    text = "가상 NFC 태그 등록 (에뮬레이터용)",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = accent.textPrimary
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        OutlinedTextField(
-                            value = tagName,
-                            onValueChange = { if (it.length <= 20) tagName = it },
-                            singleLine = true,
-                            placeholder = {
-                                Text(
-                                    text = "태그 별명 (예: 화장실 거울, 현관문)",
-                                    color = accent.textMuted,
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                            },
-                            shape = RoundedCornerShape(16.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = accent.textPrimary,
-                                unfocusedTextColor = accent.textPrimary,
-                                focusedBorderColor = accent.primary,
-                                unfocusedBorderColor = accent.cardRimTint,
-                                cursorColor = accent.primary
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            LiquidGlassButton(
-                                onClick = { onSave(null, "") },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(46.dp),
-                                cornerRadius = 23.dp,
-                                contentPadding = PaddingValues(horizontal = 10.dp)
-                            ) {
-                                Text(
-                                    text = "아무 태그 허용",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = accent.textSecondary
-                                )
-                            }
-
-                            LiquidGlassButton(
-                                onClick = { onSave(scannedUid, tagName.trim()) },
-                                enabled = scannedUid != null,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(46.dp),
-                                cornerRadius = 23.dp,
-                                accentColor = accent.primary,
-                                isActive = scannedUid != null,
-                                luminousFill = scannedUid != null,
-                                contentPadding = PaddingValues(horizontal = 10.dp)
-                            ) {
-                                Text(
-                                    text = "태그 저장",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = if (scannedUid != null) accent.onPrimary else accent.textMuted
-                                )
-                            }
-                        }
-                    }
-                }
+                GlassomButton(
+                    text = "태그 저장",
+                    onClick = { onSave(scannedUid, tagName.trim()) },
+                    enabled = scannedUid != null,
+                    variant = GlassomButtonVariant.Primary,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }

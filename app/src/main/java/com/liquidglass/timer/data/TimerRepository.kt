@@ -41,6 +41,7 @@ object TimerRepository {
                     vibrationPattern = loaded.vibrationPattern,
                     customVibrationTimings = loaded.customVibrationTimings,
                     themePalette = loaded.themePalette,
+                    glassOpacity = loaded.glassOpacity,
                     rearDisplayEnabled = loaded.rearDisplayEnabled
                 )
             } else {
@@ -49,6 +50,7 @@ object TimerRepository {
                     vibrationPattern = loaded.vibrationPattern,
                     customVibrationTimings = loaded.customVibrationTimings,
                     themePalette = loaded.themePalette,
+                    glassOpacity = loaded.glassOpacity,
                     rearDisplayEnabled = loaded.rearDisplayEnabled
                 )
             }
@@ -107,6 +109,12 @@ object TimerRepository {
     fun setThemePalette(palette: LiquidThemePalette) {
         prefs?.themePalette = palette
         _state.update { it.copy(themePalette = palette) }
+    }
+
+    fun setGlassOpacity(opacityPercent: Int) {
+        val clamped = opacityPercent.coerceIn(0, 100)
+        prefs?.glassOpacity = clamped
+        _state.update { it.copy(glassOpacity = clamped) }
     }
 
     fun setRearDisplayEnabled(enabled: Boolean) {

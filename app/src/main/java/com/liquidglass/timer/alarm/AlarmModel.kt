@@ -78,7 +78,8 @@ data class AlarmItem(
     val missionTargetCount: Int = 20, // Steps (10/20/30/50) or Shakes (15/30/50)
     val missionDifficulty: MissionDifficulty = MissionDifficulty.MEDIUM,
     val nfcTagUid: String? = null, // null = any NFC tag accepted
-    val nfcTagName: String = ""
+    val nfcTagName: String = "",
+    val firstTriggeredEpochMillis: Long? = null // First ring epoch of current snooze episode
 ) {
     val isRepeating: Boolean
         get() = repeatDays.isNotEmpty()
@@ -178,6 +179,7 @@ data class AlarmPreviewConfig(
 data class ActiveRingingAlarm(
     val alarm: AlarmItem,
     val triggeredAtMillis: Long,
+    val episodeFirstTriggeredMillis: Long = triggeredAtMillis,
     val isFromSnooze: Boolean,
     val isDeadlineReached: Boolean,
     val isTestSimulation: Boolean = false,

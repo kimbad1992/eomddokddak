@@ -12,12 +12,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,12 +29,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.Alarm
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Snooze
-import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Snooze
+import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -48,7 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -58,33 +58,43 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.liquidglass.timer.data.TimerRepository
-import com.liquidglass.timer.model.TimerStatus
+import com.liquidglass.timer.model.LiquidThemePalette
 import com.liquidglass.timer.rear.RearDisplayController
 import com.liquidglass.timer.ui.components.EmergencyBypassHoldButton
-import com.liquidglass.timer.ui.components.LiquidAuroraBackground
-import com.liquidglass.timer.ui.components.LiquidGlassButton
-import com.liquidglass.timer.ui.components.LiquidGlassSurface
 import com.liquidglass.timer.ui.components.MathMissionPanel
 import com.liquidglass.timer.ui.components.MemoryMissionPanel
 import com.liquidglass.timer.ui.components.NfcMissionPanel
 import com.liquidglass.timer.ui.components.ShakeMissionPanel
 import com.liquidglass.timer.ui.components.WalkStepsMissionPanel
-import com.liquidglass.timer.ui.theme.LiquidColors
 import com.liquidglass.timer.ui.theme.LiquidGlassTimerTheme
-import com.liquidglass.timer.ui.theme.LocalLiquidAccent
+import com.liquidglass.timer.ui.theme.rememberThemeWallpaper
+import com.liquidglass.timer.ui.theme.toGlassomThemeSpec
+import dev.glassomui.GlassOptics
+import dev.glassomui.GlassomBackdrop
+import dev.glassomui.GlassomBadge
+import dev.glassomui.GlassomBadgeTone
+import dev.glassomui.GlassomButton
+import dev.glassomui.GlassomButtonVariant
+import dev.glassomui.GlassomTokens
+import dev.glassomui.LocalGlassomBackdrop
+import dev.glassomui.LocalGlassomPalette
+import dev.glassomui.glassomPane
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
- * Full-screen lockscreen-capable ringing UI supporting:
+ * Full-screen lockscreen-capable ringing UI built with GlassomUI 3.4.0 [GlassomBackdrop]:
  * - Pre-deadline simple snooze / slide dismiss
- * - Deadline-enforced or final-dismiss Wake-Up Missions (NFC / Walk / Shake / Math / Memory)
- * - 20-second quiet window while actively solving a mission
- * - 5-second long-press emergency bypass safety hatch
+ * - Wake-Up Missions (NFC / Walk / Shake / Math / Memory) + 20s quiet window
+ * - Automatic front-camera wake-up verification capture on dismissal (saved to Alarm Wake Log)
  */
 class AlarmRingingActivity : ComponentActivity() {
+
+    private var isCapturingWakePhoto by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -95,7 +105,6 @@ class AlarmRingingActivity : ComponentActivity() {
         setTurnScreenOn(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        // Reinforce Xiaomi Rear Display wake from foreground Activity context
         if (TimerRepository.state.value.rearDisplayEnabled && RearDisplayController.hasRearDisplay(this)) {
             RearDisplayController.launchOnRearDisplay(this)
         }
@@ -110,7 +119,7 @@ class AlarmRingingActivity : ComponentActivity() {
             val ringing by AlarmRepository.activeRinging.collectAsStateWithLifecycle()
 
             LaunchedEffect(ringing) {
-                if (ringing == null) {
+                if (ringing == null && !isCapturingWakePhoto) {
                     finish()
                 }
             }
@@ -120,6 +129,9 @@ class AlarmRingingActivity : ComponentActivity() {
                 if (active != null) {
                     AlarmRingingScreen(
                         ringing = active,
+                        themePalette = timerState.themePalette,
+                        glassOpacity = timerState.glassOpacity,
+                        isCapturingWakePhoto = isCapturingWakePhoto,
                         onMissionUserActive = {
                             AlarmForegroundService.sendAction(
                                 context = this,
@@ -127,13 +139,8 @@ class AlarmRingingActivity : ComponentActivity() {
                                 alarmId = active.alarm.id
                             )
                         },
-                        onDismiss = {
-                            AlarmForegroundService.sendAction(
-                                context = this,
-                                action = AlarmForegroundService.ACTION_DISMISS,
-                                alarmId = active.alarm.id
-                            )
-                            finish()
+                        onDismiss = { viaEmergency ->
+                            dismissWithWakePhoto(active.alarm.id, viaEmergency)
                         },
                         onSnooze = {
                             AlarmForegroundService.sendAction(
@@ -149,10 +156,39 @@ class AlarmRingingActivity : ComponentActivity() {
         }
     }
 
+    private fun dismissWithWakePhoto(alarmId: Long, viaEmergency: Boolean) {
+        if (isCapturingWakePhoto) return
+        isCapturingWakePhoto = true
+
+        // Immediately mute sound & stop vibration while capturing the foreground wake-up photo
+        AlarmForegroundService.sendAction(
+            context = this,
+            action = AlarmForegroundService.ACTION_SILENCE_FOR_CAPTURE,
+            alarmId = alarmId
+        )
+
+        lifecycleScope.launch {
+            val logId = AlarmRepository.nextLogId(this@AlarmRingingActivity)
+            val outputFile = AlarmRepository.photoFileForLog(this@AlarmRingingActivity, logId)
+            val photoPath = FrontCameraWakeCapture.captureWakePhoto(this@AlarmRingingActivity, outputFile)
+
+            AlarmForegroundService.sendAction(
+                context = this@AlarmRingingActivity,
+                action = AlarmForegroundService.ACTION_DISMISS,
+                alarmId = alarmId,
+                photoPath = photoPath,
+                dismissedViaEmergency = viaEmergency,
+                logId = logId
+            )
+            isCapturingWakePhoto = false
+            finish()
+        }
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
             val active = AlarmRepository.activeRinging.value
-            if (active != null) {
+            if (active != null && !isCapturingWakePhoto) {
                 if (active.canSnooze) {
                     AlarmForegroundService.sendAction(
                         this,
@@ -162,12 +198,7 @@ class AlarmRingingActivity : ComponentActivity() {
                     finish()
                     return true
                 } else if (!active.isMissionRequiredNow) {
-                    AlarmForegroundService.sendAction(
-                        this,
-                        AlarmForegroundService.ACTION_DISMISS,
-                        active.alarm.id
-                    )
-                    finish()
+                    dismissWithWakePhoto(active.alarm.id, viaEmergency = false)
                     return true
                 }
             }
@@ -179,11 +210,15 @@ class AlarmRingingActivity : ComponentActivity() {
 @Composable
 private fun AlarmRingingScreen(
     ringing: ActiveRingingAlarm,
+    themePalette: LiquidThemePalette,
+    glassOpacity: Int,
+    isCapturingWakePhoto: Boolean,
     onMissionUserActive: () -> Unit,
-    onDismiss: () -> Unit,
+    onDismiss: (viaEmergency: Boolean) -> Unit,
     onSnooze: () -> Unit
 ) {
-    val accent = LocalLiquidAccent.current
+    val spec = remember(themePalette) { themePalette.toGlassomThemeSpec() }
+    val themeWallpaper = rememberThemeWallpaper(themePalette)
     val view = LocalView.current
     val alarm = ringing.alarm
 
@@ -201,79 +236,76 @@ private fun AlarmRingingScreen(
         if (left > 0L) ceil(left / 1000.0).toInt() else 0
     } ?: 0
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        LiquidAuroraBackground(status = TimerStatus.FINISHED)
+    GlassomBackdrop(
+        modifier = Modifier.fillMaxSize(),
+        darkTheme = spec.darkTheme,
+        opacityPercent = glassOpacity,
+        wallpaper = themeWallpaper,
+        preset = spec.preset,
+        brand = spec.brand,
+        reduceTransparency = spec.reduceTransparency
+    ) {
+        val backdrop = LocalGlassomBackdrop.current
+        val palette = LocalGlassomPalette.current
+        val isBackdropReady = (backdrop?.sceneRevision ?: 0) > 0
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 22.dp, vertical = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            // Top Header Badges
+        if (isBackdropReady) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 22.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+            // Top Status Badges
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                LiquidGlassSurface(
-                    cornerRadius = 50.dp,
-                    accentColor = LiquidColors.AlarmCoral,
-                    isActive = true,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 7.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.Alarm,
-                            contentDescription = null,
-                            tint = LiquidColors.AlarmCoral,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        val badgeTitle = when {
-                            ringing.isTestSimulation && ringing.isDeadlineReached -> "미션 체험 (데드라인 모드)"
-                            ringing.isTestSimulation -> "알람 체험 모드"
-                            ringing.isDeadlineReached -> "데드라인 도달 · 기상 미션 필수"
-                            ringing.isFromSnooze -> "엄똑딱 · 다시 알림"
-                            else -> "엄똑딱 알람"
-                        }
-                        Text(
-                            text = badgeTitle,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = accent.textPrimary
-                        )
-                    }
+                val badgeTitle = when {
+                    isCapturingWakePhoto -> "기상 기록 · 전면 카메라 촬영 중..."
+                    ringing.isTestSimulation && ringing.isDeadlineReached -> "미션 체험 (데드라인 모드)"
+                    ringing.isTestSimulation -> "알람 체험 모드"
+                    ringing.isDeadlineReached -> "데드라인 도달 · 기상 미션 필수"
+                    ringing.isFromSnooze -> "엄똑딱 · 다시 알림 (스누즈 ${alarm.snoozeUsedCount}회)"
+                    else -> "엄똑딱 알람"
                 }
+                GlassomBadge(
+                    text = badgeTitle,
+                    tone = if (isCapturingWakePhoto) GlassomBadgeTone.Success else GlassomBadgeTone.Danger
+                )
 
-                if (quietSecondsLeft > 0) {
-                    LiquidGlassSurface(
-                        cornerRadius = 50.dp,
-                        accentColor = accent.primary,
-                        isActive = true,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.VolumeOff,
-                                contentDescription = null,
-                                tint = accent.primary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = "미션 수행 중 일시 음소거 (${quietSecondsLeft}초)",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = accent.textPrimary
-                            )
-                        }
-                    }
+                if (quietSecondsLeft > 0 && !isCapturingWakePhoto) {
+                    GlassomBadge(
+                        text = "미션 수행 중 일시 음소거 (${quietSecondsLeft}초)",
+                        tone = GlassomBadgeTone.Accent
+                    )
                 }
             }
 
-            // Center Area: Mission UI OR Classic Large Clock
-            if (ringing.isMissionRequiredNow) {
+            // Center Area
+            if (isCapturingWakePhoto) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CameraAlt,
+                        contentDescription = "기상 인증 촬영 중",
+                        tint = palette.progress,
+                        modifier = Modifier.size(48.dp)
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "기상 인증 촬영 및 로그 저장 중...",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = palette.ink
+                    )
+                }
+            } else if (ringing.isMissionRequiredNow) {
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -285,7 +317,7 @@ private fun AlarmRingingScreen(
                     Text(
                         text = "${alarm.formattedPeriodKr} ${alarm.formattedTime12} · ${alarm.label.ifBlank { "기상 미션" }}",
                         style = MaterialTheme.typography.titleMedium,
-                        color = accent.textSecondary,
+                        color = palette.muted,
                         textAlign = TextAlign.Center
                     )
                     Spacer(modifier = Modifier.height(12.dp))
@@ -295,29 +327,29 @@ private fun AlarmRingingScreen(
                             alarm = alarm,
                             isTestSimulation = ringing.isTestSimulation,
                             onUserActive = onMissionUserActive,
-                            onMissionCompleted = onDismiss
+                            onMissionCompleted = { onDismiss(false) }
                         )
                         AlarmMissionType.WALK_STEPS -> WalkStepsMissionPanel(
                             targetSteps = alarm.missionTargetCount,
                             isTestSimulation = ringing.isTestSimulation,
                             onUserActive = onMissionUserActive,
-                            onMissionCompleted = onDismiss
+                            onMissionCompleted = { onDismiss(false) }
                         )
                         AlarmMissionType.SHAKE -> ShakeMissionPanel(
                             targetShakes = alarm.missionTargetCount,
                             isTestSimulation = ringing.isTestSimulation,
                             onUserActive = onMissionUserActive,
-                            onMissionCompleted = onDismiss
+                            onMissionCompleted = { onDismiss(false) }
                         )
                         AlarmMissionType.MATH -> MathMissionPanel(
                             alarm = alarm,
                             onUserActive = onMissionUserActive,
-                            onMissionCompleted = onDismiss
+                            onMissionCompleted = { onDismiss(false) }
                         )
                         AlarmMissionType.MEMORY -> MemoryMissionPanel(
                             alarm = alarm,
                             onUserActive = onMissionUserActive,
-                            onMissionCompleted = onDismiss
+                            onMissionCompleted = { onDismiss(false) }
                         )
                         AlarmMissionType.SLIDE -> Unit
                     }
@@ -331,7 +363,7 @@ private fun AlarmRingingScreen(
                     Text(
                         text = alarm.formattedPeriodKr,
                         style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp),
-                        color = accent.textSecondary
+                        color = palette.muted
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
@@ -341,87 +373,70 @@ private fun AlarmRingingScreen(
                             lineHeight = 88.sp,
                             fontWeight = FontWeight.ExtraLight
                         ),
-                        color = accent.textPrimary
+                        color = palette.ink
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
                         text = alarm.label.ifBlank { "알람 시간입니다" },
                         style = MaterialTheme.typography.headlineMedium,
-                        color = accent.textPrimary,
+                        color = palette.ink,
                         textAlign = TextAlign.Center
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    LiquidGlassSurface(
-                        cornerRadius = 50.dp,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                    ) {
-                        val sub = if (alarm.deadlineEnabled && alarm.missionType.requiresMissionUi) {
-                            "${alarm.formattedDeadlineClock} 데드라인 시 [${alarm.missionType.shortLabel}] 미션"
-                        } else {
-                            alarm.alertSummary
-                        }
-                        Text(
-                            text = sub,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = accent.textSecondary
-                        )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    val sub = if (alarm.deadlineEnabled && alarm.missionType.requiresMissionUi) {
+                        "${alarm.formattedDeadlineClock} 데드라인 시 [${alarm.missionType.shortLabel}] 미션"
+                    } else {
+                        alarm.alertSummary
                     }
+                    GlassomBadge(text = sub, tone = GlassomBadgeTone.Neutral)
                 }
             }
 
             // Bottom Action Area
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (ringing.canSnooze) {
-                    val leftLabel = ringing.remainingSnoozes?.let { " (남은 ${it}회)" } ?: ""
-                    LiquidGlassButton(
-                        onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                            onSnooze()
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp),
-                        cornerRadius = 27.dp,
-                        accentColor = accent.primary,
-                        isActive = true
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Snooze,
-                                contentDescription = "스누즈",
-                                tint = accent.textPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "${alarm.snoozeMinutes}분 뒤 다시 알림$leftLabel",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = accent.textPrimary
-                            )
-                        }
+            if (!isCapturingWakePhoto) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (ringing.canSnooze) {
+                        val leftLabel = ringing.remainingSnoozes?.let { " (남은 ${it}회)" } ?: ""
+                        GlassomButton(
+                            text = "${alarm.snoozeMinutes}분 뒤 다시 알림$leftLabel",
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                onSnooze()
+                            },
+                            variant = GlassomButtonVariant.Default,
+                            fullWidth = true,
+                            modifier = Modifier
+                                .height(54.dp)
+                                .clip(CircleShape),
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Snooze,
+                                    contentDescription = "스누즈",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        )
+                    }
+
+                    if (ringing.isMissionRequiredNow) {
+                        EmergencyBypassHoldButton(
+                            onEmergencyDismiss = { onDismiss(true) }
+                        )
+                    } else {
+                        SlideToDismissBar(
+                            onDismiss = {
+                                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                onDismiss(false)
+                            }
+                        )
                     }
                 }
-
-                if (ringing.isMissionRequiredNow) {
-                    EmergencyBypassHoldButton(
-                        onEmergencyDismiss = onDismiss
-                    )
-                } else {
-                    SlideToDismissBar(
-                        onDismiss = {
-                            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                            onDismiss()
-                        }
-                    )
-                }
             }
+        }
         }
     }
 }
@@ -431,7 +446,7 @@ private fun SlideToDismissBar(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = LocalLiquidAccent.current
+    val palette = LocalGlassomPalette.current
     val thumbSize = 58.dp
     val trackPadding = 5.dp
     val density = LocalDensity.current
@@ -453,89 +468,76 @@ private fun SlideToDismissBar(
         modifier = modifier
             .fillMaxWidth()
             .height(68.dp)
+            .glassomPane(radiusDp = GlassomTokens.RadiusDp.PILL.dp, role = GlassOptics.Role.DOCK)
+            .clip(CircleShape)
+            .padding(trackPadding)
     ) {
         val maxDragPx = with(density) {
-            (maxWidth - thumbSize - trackPadding * 2).toPx().coerceAtLeast(1f)
+            (maxWidth - thumbSize).toPx().coerceAtLeast(1f)
         }
         val displayOffset = if (isDragging) rawOffsetPx else animatedOffsetPx
         val progress = (displayOffset / maxDragPx).coerceIn(0f, 1f)
 
-        LiquidGlassSurface(
+        Box(
             modifier = Modifier.fillMaxSize(),
-            cornerRadius = 34.dp,
-            accentColor = LiquidColors.AlarmCoral,
-            isActive = true,
-            contentPadding = PaddingValues(trackPadding)
+            contentAlignment = Alignment.CenterStart
         ) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.CenterStart
+            Row(
+                modifier = Modifier.align(Alignment.Center),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.align(Alignment.Center),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "밀어서 알람 끄기",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = accent.textPrimary.copy(alpha = (1f - progress * 1.4f).coerceIn(0f, 1f))
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = accent.textSecondary.copy(alpha = (1f - progress * 1.4f).coerceIn(0f, 1f)),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                Text(
+                    text = "밀어서 알람 끄기",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = palette.ink.copy(alpha = (1f - progress * 1.4f).coerceIn(0f, 1f))
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.Outlined.ChevronRight,
+                    contentDescription = null,
+                    tint = palette.muted.copy(alpha = (1f - progress * 1.4f).coerceIn(0f, 1f)),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
 
-                LiquidGlassButton(
-                    onClick = {
-                        if (!dismissed) {
-                            dismissed = true
-                            onDismiss()
-                        }
-                    },
-                    modifier = Modifier
-                        .offset { IntOffset(displayOffset.roundToInt(), 0) }
-                        .size(thumbSize)
-                        .pointerInput(maxDragPx) {
-                            detectHorizontalDragGestures(
-                                onDragStart = { isDragging = true },
-                                onDragCancel = {
-                                    isDragging = false
-                                    if (!dismissed) rawOffsetPx = 0f
-                                },
-                                onDragEnd = {
-                                    isDragging = false
-                                    if (!dismissed && rawOffsetPx >= maxDragPx * 0.72f) {
-                                        dismissed = true
-                                        rawOffsetPx = maxDragPx
-                                        onDismiss()
-                                    } else if (!dismissed) {
-                                        rawOffsetPx = 0f
-                                    }
-                                },
-                                onHorizontalDrag = { _, dragAmount ->
-                                    if (!dismissed) {
-                                        rawOffsetPx = (rawOffsetPx + dragAmount).coerceIn(0f, maxDragPx)
-                                    }
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(displayOffset.roundToInt(), 0) }
+                    .size(thumbSize)
+                    .clip(CircleShape)
+                    .background(palette.danger)
+                    .pointerInput(maxDragPx) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { isDragging = true },
+                            onDragCancel = {
+                                isDragging = false
+                                if (!dismissed) rawOffsetPx = 0f
+                            },
+                            onDragEnd = {
+                                isDragging = false
+                                if (!dismissed && rawOffsetPx >= maxDragPx * 0.72f) {
+                                    dismissed = true
+                                    rawOffsetPx = maxDragPx
+                                    onDismiss()
+                                } else if (!dismissed) {
+                                    rawOffsetPx = 0f
                                 }
-                            )
-                        },
-                    cornerRadius = 29.dp,
-                    accentColor = LiquidColors.AlarmCoral,
-                    isActive = true,
-                    luminousFill = true,
-                    contentPadding = PaddingValues(0.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Stop,
-                        contentDescription = "알람 끄기",
-                        tint = ComposeColor.White,
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
+                            },
+                            onHorizontalDrag = { _, dragAmount ->
+                                if (!dismissed) {
+                                    rawOffsetPx = (rawOffsetPx + dragAmount).coerceIn(0f, maxDragPx)
+                                }
+                            }
+                        )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Stop,
+                    contentDescription = "알람 끄기",
+                    tint = androidx.compose.ui.graphics.Color.White,
+                    modifier = Modifier.size(24.dp)
+                )
             }
         }
     }

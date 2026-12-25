@@ -1,75 +1,96 @@
 package com.liquidglass.timer.ui
 
 import android.content.Intent
+import android.util.Log
 import android.view.HapticFeedbackConstants
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Alarm
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Smartphone
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.liquidglass.timer.alarm.ActiveRingingAlarm
 import com.liquidglass.timer.alarm.AlarmItem
+import com.liquidglass.timer.alarm.AlarmLogEntry
 import com.liquidglass.timer.alarm.AlarmPermissionStatus
 import com.liquidglass.timer.alarm.AlarmPreviewConfig
 import com.liquidglass.timer.alarm.AlarmRingingActivity
 import com.liquidglass.timer.model.LiquidThemePalette
-import com.liquidglass.timer.model.TimerStatus
 import com.liquidglass.timer.model.TimerUiState
 import com.liquidglass.timer.model.VibrationPattern
-import com.liquidglass.timer.ui.components.AppSettingsAndUpdateDialog
-import com.liquidglass.timer.ui.components.LiquidAuroraBackground
-import com.liquidglass.timer.ui.components.LiquidGlassButton
-import com.liquidglass.timer.ui.components.LiquidGlassSurface
-import com.liquidglass.timer.ui.theme.LiquidColors
-import com.liquidglass.timer.ui.theme.LocalLiquidAccent
+import com.liquidglass.timer.ui.components.AlarmEditorSheet
+import com.liquidglass.timer.ui.components.AlarmWakeLogSheet
+import com.liquidglass.timer.ui.components.AppSettingsAndUpdateSheet
+import com.liquidglass.timer.ui.components.NfcTagRegisterSheet
+import com.liquidglass.timer.ui.components.VibrationCustomizerSheet
+import com.liquidglass.timer.ui.theme.rememberThemeWallpaper
+import com.liquidglass.timer.ui.theme.toGlassomThemeSpec
 import com.liquidglass.timer.update.UpdatePhase
 import com.liquidglass.timer.update.UpdateUiState
+import dev.glassomui.GlassomBackdrop
+import dev.glassomui.GlassomButton
+import dev.glassomui.GlassomButtonVariant
+import dev.glassomui.GlassomChoicePill
+import dev.glassomui.GlassomIconButton
+import dev.glassomui.GlassomPillNav
+import dev.glassomui.GlassomSheet
+import dev.glassomui.GlassomSlider
+import dev.glassomui.GlassomTokens
+import dev.glassomui.GlassomTopBar
+import dev.glassomui.LocalGlassomBackdrop
+import dev.glassomui.LocalGlassomPalette
+import kotlin.math.roundToInt
 
 enum class AppTab(val label: String) {
     TIMER("타이머"),
     ALARM("알람")
 }
 
+private enum class CustomizerTarget { TIMER, ALARM }
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MainAppShell(
     timerState: TimerUiState,
     alarms: List<AlarmItem>,
+    alarmLogs: List<AlarmLogEntry>,
     activeRingingAlarm: ActiveRingingAlarm?,
     alarmStatusBanner: String?,
     isAlarmPreviewing: Boolean,
@@ -89,6 +110,7 @@ fun MainAppShell(
     onTimerPlayCustomPreview: (List<Long>) -> Unit,
     onTimerTogglePreview: () -> Unit,
     onSelectThemePalette: (LiquidThemePalette) -> Unit,
+    onGlassOpacityChange: (Int) -> Unit,
     onToggleRearDisplay: () -> Unit,
     onStartOrResume: () -> Unit,
     onPause: () -> Unit,
@@ -108,6 +130,10 @@ fun MainAppShell(
     onAlarmLiveTouchStart: (Int) -> Unit,
     onAlarmLiveTouchEnd: () -> Unit,
     onAlarmPlayCustomPreview: (List<Long>, Int) -> Unit,
+    // Alarm wake log & permissions
+    onDeleteAlarmLog: (Long) -> Unit,
+    onClearAllAlarmLogs: () -> Unit,
+    onRequestCameraPermission: () -> Unit,
     // Update & settings callbacks
     onToggleAutoUpdate: (Boolean) -> Unit,
     onCheckUpdateNow: () -> Unit,
@@ -118,110 +144,200 @@ fun MainAppShell(
 ) {
     val view = LocalView.current
     val context = LocalContext.current
+    val themeSpec = remember(timerState.themePalette) { timerState.themePalette.toGlassomThemeSpec() }
+    val themeWallpaper = rememberThemeWallpaper(timerState.themePalette)
+
     var selectedTab by rememberSaveable { mutableStateOf(AppTab.TIMER) }
-    var showThemePicker by rememberSaveable { mutableStateOf(false) }
-    var showSettingsDialog by rememberSaveable { mutableStateOf(false) }
+    var showThemeSheet by rememberSaveable { mutableStateOf(false) }
+    var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
+    var showWakeLogSheet by rememberSaveable { mutableStateOf(false) }
+    var editingAlarm by remember { mutableStateOf<Pair<AlarmItem, Boolean>?>(null) }
+
+    // Sub-sheets hosted at top z-order inside GlassomBackdrop
+    var customizerRequest by remember { mutableStateOf<Triple<CustomizerTarget, List<Long>, Int>?>(null) }
+    var nfcRegisterRequest by remember { mutableStateOf<Pair<String?, String>?>(null) }
+    var pendingAlarmCustomTimings by remember { mutableStateOf<List<Long>?>(null) }
+    var pendingAlarmNfcSelection by remember { mutableStateOf<Pair<String?, String>?>(null) }
 
     val hasUpdateAvailable = updateState.phase == UpdatePhase.UPDATE_AVAILABLE ||
         updateState.phase == UpdatePhase.READY_TO_INSTALL
-    val showSettingsBadge = !permissionStatus.allCoreAlarmPermissionsGranted || hasUpdateAvailable
-    val isSettingsVisible = showSettingsDialog || updateState.showAutoPromptDialog
+    val isSettingsVisible = showSettingsSheet || updateState.showAutoPromptDialog
 
-    val backdropStatus = if (activeRingingAlarm != null) TimerStatus.FINISHED else timerState.status
+    val anyOverlayOpen = nfcRegisterRequest != null ||
+        customizerRequest != null ||
+        isSettingsVisible ||
+        showWakeLogSheet ||
+        showThemeSheet ||
+        editingAlarm != null
 
-    Box(modifier = modifier.fillMaxSize()) {
-        LiquidAuroraBackground(status = backdropStatus)
+    BackHandler(enabled = anyOverlayOpen) {
+        when {
+            nfcRegisterRequest != null -> nfcRegisterRequest = null
+            customizerRequest != null -> customizerRequest = null
+            isSettingsVisible -> {
+                showSettingsSheet = false
+                onDismissAutoUpdatePrompt()
+            }
+            showWakeLogSheet -> showWakeLogSheet = false
+            showThemeSheet -> showThemeSheet = false
+            editingAlarm != null -> {
+                onStopAlarmPreview()
+                editingAlarm = null
+            }
+        }
+    }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            // Shared Header (엄똑딱 + Rear Display + 7-Theme Picker + Settings/Update)
-            TopGlassHeader(
-                selectedPalette = timerState.themePalette,
-                showThemePicker = showThemePicker,
-                hasRearDisplay = hasRearDisplay,
-                rearDisplayEnabled = timerState.rearDisplayEnabled,
-                showSettingsBadge = showSettingsBadge,
-                hasUpdateAvailable = hasUpdateAvailable,
-                onToggleRearDisplay = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                    onToggleRearDisplay()
-                },
-                onToggleThemePicker = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    showThemePicker = !showThemePicker
-                },
-                onOpenSettings = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    showSettingsDialog = true
-                }
-            )
+    GlassomBackdrop(
+        modifier = modifier.fillMaxSize(),
+        darkTheme = themeSpec.darkTheme,
+        opacityPercent = timerState.glassOpacity,
+        wallpaper = themeWallpaper,
+        preset = themeSpec.preset,
+        brand = themeSpec.brand,
+        reduceTransparency = themeSpec.reduceTransparency
+    ) {
+        val backdrop = LocalGlassomBackdrop.current
+        val palette = LocalGlassomPalette.current
+        val isBackdropReady = (backdrop?.sceneRevision ?: 0) > 0
 
-            AnimatedVisibility(
-                visible = showThemePicker,
-                enter = expandVertically(tween(240)) + fadeIn(tween(220)),
-                exit = shrinkVertically(tween(200)) + fadeOut(tween(160))
-            ) {
-                ThemeColorPaletteBar(
-                    selectedPalette = timerState.themePalette,
-                    onSelectPalette = { palette ->
-                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                        onSelectThemePalette(palette)
-                    },
-                    modifier = Modifier.padding(top = 10.dp)
+        // Runtime AGSL health log (verified in Gate 2)
+        LaunchedEffect(backdrop?.sceneRevision) {
+            val optics = backdrop?.optics
+            if (optics != null && backdrop.scene.isReady) {
+                Log.i(
+                    "EomddokddakGlass",
+                    "GlassomUI v${GlassomTokens.VERSION} AGSL status: supportsRefraction=${optics.supportsRefraction()} lastError=${optics.lastError} sceneReady=${backdrop.scene.isReady} size=${backdrop.scene.width}x${backdrop.scene.height}"
                 )
             }
+        }
+
+        // Wait one layout frame until GlassomScene finishes building sharp/mist/illumination shaders
+        // so every GlassomCard registers a snapshot dependency on sceneRevision on its first draw pass.
+        if (isBackdropReady) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+            // Official GlassomTopBar + 44dp circular GlassomIconButton actions (24dp linear icons)
+            GlassomTopBar(
+                title = "엄똑딱",
+                actions = {
+                    if (hasRearDisplay) {
+                        Box {
+                            GlassomIconButton(
+                                contentDescription = "후면 화면 표시 전환",
+                                onClick = {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                    onToggleRearDisplay()
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Smartphone,
+                                    contentDescription = "후면 화면",
+                                    tint = palette.ink,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            if (timerState.rearDisplayEnabled) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 4.dp, end = 4.dp)
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(palette.accent)
+                                )
+                            }
+                        }
+                    }
+
+                    GlassomIconButton(
+                        contentDescription = "알람 기상 로그",
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            showWakeLogSheet = true
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.History,
+                            contentDescription = "알람 기상 로그",
+                            tint = palette.ink,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    GlassomIconButton(
+                        contentDescription = "테마 및 유리 불투명도",
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            showThemeSheet = true
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Palette,
+                            contentDescription = "테마 색상",
+                            tint = palette.ink,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    // Unified palette.ink icon tone across all header actions + subtle top-right status dot
+                    Box {
+                        GlassomIconButton(
+                            contentDescription = "권한 및 업데이트 설정",
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                showSettingsSheet = true
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Settings,
+                                contentDescription = "권한 및 업데이트 설정",
+                                tint = palette.ink,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        if (hasUpdateAvailable || !permissionStatus.allCoreAlarmPermissionsGranted) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 4.dp, end = 4.dp)
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (hasUpdateAvailable) palette.danger else palette.warning)
+                            )
+                        }
+                    }
+                }
+            )
 
             // Active Ringing Alarm Quick Return Banner
             AnimatedVisibility(visible = activeRingingAlarm != null) {
                 val ringing = activeRingingAlarm
                 if (ringing != null) {
-                    LiquidGlassButton(
-                        onClick = {
-                            val intent = Intent(context, AlarmRingingActivity::class.java).apply {
-                                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                            }
-                            context.startActivity(intent)
-                        },
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 10.dp),
-                        cornerRadius = 18.dp,
-                        accentColor = LiquidColors.AlarmCoral,
-                        isActive = true,
-                        luminousFill = true,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                            .padding(horizontal = GlassomTokens.SpacingDp.PAGE_PAD.dp, vertical = 4.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                        GlassomButton(
+                            text = "알람 울림 중 (${ringing.alarm.formattedTime24}) · 열기",
+                            onClick = {
+                                val intent = Intent(context, AlarmRingingActivity::class.java).apply {
+                                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                }
+                                context.startActivity(intent)
+                            },
+                            variant = GlassomButtonVariant.Primary,
+                            fullWidth = true,
+                            leadingIcon = {
                                 Icon(
-                                    imageVector = Icons.Rounded.NotificationsActive,
+                                    imageVector = Icons.Outlined.NotificationsActive,
                                     contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "알람 울림 중 (${ringing.alarm.formattedTime24})",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = Color.White
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
-                            Text(
-                                text = "열기",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White
-                            )
-                        }
+                        )
                     }
                 }
             }
@@ -231,6 +347,7 @@ fun MainAppShell(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .padding(horizontal = GlassomTokens.SpacingDp.PAGE_PAD.dp)
             ) {
                 AnimatedContent(
                     targetState = selectedTab,
@@ -246,10 +363,13 @@ fun MainAppShell(
                             onPresetSelect = onPresetSelect,
                             onVibrationIntensityChange = onVibrationIntensityChange,
                             onSelectVibrationPattern = onSelectVibrationPattern,
-                            onSaveCustomVibration = onSaveCustomVibration,
-                            onLiveTouchStart = onTimerLiveTouchStart,
-                            onLiveTouchEnd = onTimerLiveTouchEnd,
-                            onPlayCustomPreview = onTimerPlayCustomPreview,
+                            onOpenVibrationCustomizer = {
+                                customizerRequest = Triple(
+                                    CustomizerTarget.TIMER,
+                                    timerState.customVibrationTimings,
+                                    timerState.vibrationIntensity
+                                )
+                            },
                             onTogglePreview = onTimerTogglePreview,
                             onStartOrResume = onStartOrResume,
                             onPause = onPause,
@@ -260,120 +380,229 @@ fun MainAppShell(
 
                         AppTab.ALARM -> AlarmScreen(
                             alarms = alarms,
+                            wakeLogCount = alarmLogs.size,
                             permissionStatus = permissionStatus,
                             statusBanner = alarmStatusBanner,
-                            isPreviewing = isAlarmPreviewing,
-                            onOpenSettingsDialog = { showSettingsDialog = true },
+                            onOpenSettingsSheet = { showSettingsSheet = true },
+                            onOpenWakeLogSheet = { showWakeLogSheet = true },
+                            onOpenAlarmEditor = { alarm, isNew -> editingAlarm = alarm to isNew },
                             onCreateDraft = onCreateAlarmDraft,
-                            onSaveAlarm = onSaveAlarm,
                             onToggleAlarm = onToggleAlarm,
                             onDeleteAlarm = onDeleteAlarm,
                             onCancelSnooze = onCancelAlarmSnooze,
-                            onTestRingAlarm = onTestRingAlarm,
-                            onTogglePreview = onToggleAlarmPreview,
-                            onStopPreview = onStopAlarmPreview,
-                            onStrengthSample = onAlarmStrengthSample,
-                            onLiveTouchStart = onAlarmLiveTouchStart,
-                            onLiveTouchEnd = onAlarmLiveTouchEnd,
-                            onPlayCustomPreview = onAlarmPlayCustomPreview
+                            onTestRingAlarm = onTestRingAlarm
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Floating Bottom Tab Dock (GlassomUI v3.1.0 ready container)
-            BottomTabDock(
-                selectedTab = selectedTab,
-                enabledAlarmCount = alarms.count { it.enabled },
-                onSelectTab = { tab ->
-                    if (tab != selectedTab) {
+            // Official v3.5.0 GlassomPillNav (Layer 1 Role.DOCK 64dp + Prism Role.SELECTION crystal lens)
+            val enabledAlarmCount = alarms.count { it.enabled }
+            val alarmTabLabel = if (enabledAlarmCount > 0) "알람 ($enabledAlarmCount)" else "알람"
+            GlassomPillNav(
+                items = listOf(
+                    AppTab.TIMER.label to {
+                        Icon(
+                            imageVector = Icons.Outlined.Timer,
+                            contentDescription = "타이머",
+                            modifier = Modifier.size(22.dp)
+                        )
+                    },
+                    alarmTabLabel to {
+                        Icon(
+                            imageVector = Icons.Outlined.Alarm,
+                            contentDescription = "알람",
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                ),
+                selectedIndex = AppTab.entries.indexOf(selectedTab).coerceAtLeast(0),
+                onSelect = { idx ->
+                    val nextTab = AppTab.entries.getOrElse(idx) { AppTab.TIMER }
+                    if (nextTab != selectedTab) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        selectedTab = tab
+                        selectedTab = nextTab
                     }
                 }
             )
         }
-    }
 
-    if (isSettingsVisible) {
-        AppSettingsAndUpdateDialog(
+        // ---- Translucent GlassomSheet Overlays (all inside GlassomBackdrop for real Role.DOCK refraction) ----
+
+        // 1. Theme & Glass Opacity Sheet
+        GlassomSheet(
+            visible = showThemeSheet,
+            title = "테마 · 유리 불투명도",
+            onDismiss = { showThemeSheet = false },
+            closeIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "닫기",
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        ) {
+            Text(
+                text = "GlassomUI ${GlassomTokens.VERSION} 테마",
+                style = MaterialTheme.typography.titleMedium,
+                color = palette.ink
+            )
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                LiquidThemePalette.entries.forEach { pal ->
+                    GlassomChoicePill(
+                        text = pal.displayName,
+                        selected = pal == timerState.themePalette,
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                            onSelectThemePalette(pal)
+                        },
+                        modifier = Modifier.clip(CircleShape)
+                    )
+                }
+            }
+
+            if (!timerState.themePalette.isMinimal) {
+                GlassomSlider(
+                    label = "불투명도",
+                    value = timerState.glassOpacity.toFloat(),
+                    onValueChange = { raw ->
+                        onGlassOpacityChange(raw.roundToInt().coerceIn(0, 100))
+                    },
+                    valueRange = 0f..100f,
+                    valueLabel = "${timerState.glassOpacity}%",
+                    glassBarContainer = false
+                )
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    GlassomChoicePill(
+                        text = "맑음 ${GlassomTokens.Optics.APP_OPACITY}%",
+                        selected = timerState.glassOpacity == GlassomTokens.Optics.APP_OPACITY,
+                        onClick = { onGlassOpacityChange(GlassomTokens.Optics.APP_OPACITY) },
+                        modifier = Modifier.clip(CircleShape)
+                    )
+                    GlassomChoicePill(
+                        text = "기본 ${GlassomTokens.Optics.DEFAULT_OPACITY}%",
+                        selected = timerState.glassOpacity == GlassomTokens.Optics.DEFAULT_OPACITY,
+                        onClick = { onGlassOpacityChange(GlassomTokens.Optics.DEFAULT_OPACITY) },
+                        modifier = Modifier.clip(CircleShape)
+                    )
+                }
+            }
+        }
+
+        // 2. Alarm Editor Sheet ("새 알람 추가" / "알람 편집")
+        AlarmEditorSheet(
+            visible = editingAlarm != null,
+            initialAlarm = editingAlarm?.first,
+            isNew = editingAlarm?.second ?: true,
+            isPreviewing = isAlarmPreviewing,
+            externalCustomTimings = pendingAlarmCustomTimings,
+            externalNfcSelection = pendingAlarmNfcSelection,
+            onConsumeExternalUpdates = {
+                pendingAlarmCustomTimings = null
+                pendingAlarmNfcSelection = null
+            },
+            onRequestVibrationCustomizer = { timings, intensity ->
+                customizerRequest = Triple(CustomizerTarget.ALARM, timings, intensity)
+            },
+            onRequestNfcRegister = { uid, name ->
+                nfcRegisterRequest = uid to name
+            },
+            onTogglePreview = onToggleAlarmPreview,
+            onStopPreview = onStopAlarmPreview,
+            onStrengthSample = onAlarmStrengthSample,
+            onSave = { saved ->
+                onSaveAlarm(saved)
+                editingAlarm = null
+            },
+            onDismiss = {
+                onStopAlarmPreview()
+                editingAlarm = null
+            }
+        )
+
+        // 3. Alarm Wake-Up Log Sheet (Snooze count, delay minutes, exact wake time, front-camera photo)
+        AlarmWakeLogSheet(
+            visible = showWakeLogSheet,
+            logs = alarmLogs,
+            cameraGranted = permissionStatus.cameraGranted,
+            onRequestCameraPermission = onRequestCameraPermission,
+            onDeleteLog = onDeleteAlarmLog,
+            onClearAllLogs = onClearAllAlarmLogs,
+            onDismiss = { showWakeLogSheet = false }
+        )
+
+        // 4. Settings & Auto-Update Sheet
+        AppSettingsAndUpdateSheet(
+            visible = isSettingsVisible,
             permissionStatus = permissionStatus,
             updateState = updateState,
+            onRequestCameraPermission = onRequestCameraPermission,
             onToggleAutoUpdate = onToggleAutoUpdate,
             onCheckUpdateNow = onCheckUpdateNow,
             onDownloadAndInstall = onDownloadAndInstall,
             onInstallDownloaded = onInstallDownloaded,
             onDismiss = {
-                showSettingsDialog = false
+                showSettingsSheet = false
                 onDismissAutoUpdatePrompt()
             }
         )
-    }
-}
 
-@Composable
-private fun BottomTabDock(
-    selectedTab: AppTab,
-    enabledAlarmCount: Int,
-    onSelectTab: (AppTab) -> Unit
-) {
-    val accent = LocalLiquidAccent.current
-
-    LiquidGlassSurface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(58.dp),
-        cornerRadius = 29.dp,
-        contentPadding = PaddingValues(5.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxSize(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            AppTab.entries.forEach { tab ->
-                val selected = tab == selectedTab
-                val icon = if (tab == AppTab.TIMER) Icons.Rounded.Timer else Icons.Rounded.Alarm
-                val labelText = if (tab == AppTab.ALARM && enabledAlarmCount > 0) {
-                    "${tab.label} ($enabledAlarmCount)"
-                } else {
-                    tab.label
+        // 5. Vibration Customizer Sheet (for both Timer & Alarm)
+        val vibReq = customizerRequest
+        VibrationCustomizerSheet(
+            visible = vibReq != null,
+            initialTimings = vibReq?.second ?: timerState.customVibrationTimings,
+            intensityPercent = vibReq?.third ?: timerState.vibrationIntensity,
+            onLiveTouchStart = {
+                when (vibReq?.first) {
+                    CustomizerTarget.ALARM -> onAlarmLiveTouchStart(vibReq.third)
+                    else -> onTimerLiveTouchStart()
                 }
-
-                LiquidGlassButton(
-                    onClick = { onSelectTab(tab) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp),
-                    cornerRadius = 24.dp,
-                    accentColor = accent.primary,
-                    isActive = selected,
-                    luminousFill = selected,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = tab.label,
-                            tint = if (selected) accent.onPrimary else accent.textSecondary,
-                            modifier = Modifier.size(19.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = labelText,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                            ),
-                            color = if (selected) accent.onPrimary else accent.textSecondary
-                        )
-                    }
+            },
+            onLiveTouchEnd = {
+                when (vibReq?.first) {
+                    CustomizerTarget.ALARM -> onAlarmLiveTouchEnd()
+                    else -> onTimerLiveTouchEnd()
                 }
-            }
+            },
+            onPlayCustom = { recorded ->
+                when (vibReq?.first) {
+                    CustomizerTarget.ALARM -> onAlarmPlayCustomPreview(recorded, vibReq.third)
+                    else -> onTimerPlayCustomPreview(recorded)
+                }
+            },
+            onSave = { recorded ->
+                when (vibReq?.first) {
+                    CustomizerTarget.ALARM -> pendingAlarmCustomTimings = recorded
+                    else -> onSaveCustomVibration(recorded)
+                }
+                customizerRequest = null
+            },
+            onDismiss = { customizerRequest = null }
+        )
+
+        // 6. NFC Tag Registration Sheet
+        val nfcReq = nfcRegisterRequest
+        NfcTagRegisterSheet(
+            visible = nfcReq != null,
+            initialUid = nfcReq?.first,
+            initialName = nfcReq?.second.orEmpty(),
+            onSave = { uid, name ->
+                pendingAlarmNfcSelection = uid to name
+                nfcRegisterRequest = null
+            },
+            onDismiss = { nfcRegisterRequest = null }
+        )
         }
     }
 }

@@ -26,6 +26,7 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
 
     val alarms: StateFlow<List<AlarmItem>> = AlarmRepository.alarms
     val activeRinging: StateFlow<ActiveRingingAlarm?> = AlarmRepository.activeRinging
+    val alarmLogs: StateFlow<List<AlarmLogEntry>> = AlarmRepository.logs
 
     private val _isPreviewing = MutableStateFlow(false)
     val isPreviewing: StateFlow<Boolean> = _isPreviewing.asStateFlow()
@@ -118,6 +119,15 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
             alarmId = alarmId
         )
         showBanner("다시 알림이 해제되었습니다")
+    }
+
+    fun deleteAlarmLog(logId: Long) {
+        AlarmRepository.deleteLog(logId)
+    }
+
+    fun clearAllAlarmLogs() {
+        AlarmRepository.clearAllLogs()
+        showBanner("기상 로그가 모두 삭제되었습니다")
     }
 
     fun toggleEditorPreview(config: AlarmPreviewConfig) {

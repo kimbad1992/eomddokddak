@@ -5,6 +5,7 @@ import com.liquidglass.timer.model.LiquidThemePalette
 import com.liquidglass.timer.model.VibrationPattern
 import com.liquidglass.timer.model.decodeTimings
 import com.liquidglass.timer.model.encodeTimings
+import dev.glassomui.GlassomTokens
 
 class TimerPreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(
@@ -28,6 +29,10 @@ class TimerPreferences(context: Context) {
         get() = LiquidThemePalette.fromId(prefs.getString(KEY_THEME_PALETTE, null))
         set(value) = prefs.edit().putString(KEY_THEME_PALETTE, value.id).apply()
 
+    var glassOpacity: Int
+        get() = prefs.getInt(KEY_GLASS_OPACITY, GlassomTokens.Optics.APP_OPACITY).coerceIn(0, 100)
+        set(value) = prefs.edit().putInt(KEY_GLASS_OPACITY, value.coerceIn(0, 100)).apply()
+
     var rearDisplayEnabled: Boolean
         get() = prefs.getBoolean(KEY_REAR_DISPLAY_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_REAR_DISPLAY_ENABLED, value).apply()
@@ -50,6 +55,7 @@ class TimerPreferences(context: Context) {
         private const val KEY_VIBRATION_PATTERN = "vibration_pattern"
         private const val KEY_CUSTOM_VIBRATION_TIMINGS = "custom_vibration_timings"
         private const val KEY_THEME_PALETTE = "theme_palette"
+        private const val KEY_GLASS_OPACITY = "glass_opacity"
         private const val KEY_REAR_DISPLAY_ENABLED = "rear_display_enabled"
         private const val KEY_HOURS = "last_hours"
         private const val KEY_MINUTES = "last_minutes"

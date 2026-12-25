@@ -32,16 +32,22 @@ import com.liquidglass.timer.viewmodel.TimerViewModel
 
 class MainActivity : ComponentActivity() {
 
+    private var onPermissionRefreshed: (() -> Unit)? = null
+
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { /* Permission result handled gracefully; timer & alarm continue either way */ }
+    ) { onPermissionRefreshed?.invoke() }
+
+    private val cameraPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { onPermissionRefreshed?.invoke() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
         )
 
         requestNotificationPermissionIfNeeded()
@@ -53,6 +59,7 @@ class MainActivity : ComponentActivity() {
 
             val timerState by timerViewModel.uiState.collectAsStateWithLifecycle()
             val alarms by alarmViewModel.alarms.collectAsStateWithLifecycle()
+            val alarmLogs by alarmViewModel.alarmLogs.collectAsStateWithLifecycle()
             val activeRinging by alarmViewModel.activeRinging.collectAsStateWithLifecycle()
             val alarmBanner by alarmViewModel.statusBanner.collectAsStateWithLifecycle()
             val isAlarmPreviewing by alarmViewModel.isPreviewing.collectAsStateWithLifecycle()
@@ -60,6 +67,13 @@ class MainActivity : ComponentActivity() {
 
             var permissionStatus by remember {
                 mutableStateOf(AlarmPermissionHelper.checkStatus(this))
+            }
+
+            DisposableEffect(Unit) {
+                onPermissionRefreshed = {
+                    permissionStatus = AlarmPermissionHelper.checkStatus(this@MainActivity)
+                }
+                onDispose { onPermissionRefreshed = null }
             }
 
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -97,6 +111,7 @@ class MainActivity : ComponentActivity() {
                 MainAppShell(
                     timerState = timerState,
                     alarms = alarms,
+                    alarmLogs = alarmLogs,
                     activeRingingAlarm = activeRinging,
                     alarmStatusBanner = alarmBanner,
                     isAlarmPreviewing = isAlarmPreviewing,
@@ -115,6 +130,7 @@ class MainActivity : ComponentActivity() {
                     onTimerPlayCustomPreview = timerViewModel::playCustomTimingsPreview,
                     onTimerTogglePreview = timerViewModel::togglePreviewVibration,
                     onSelectThemePalette = timerViewModel::selectThemePalette,
+                    onGlassOpacityChange = timerViewModel::updateGlassOpacity,
                     onToggleRearDisplay = timerViewModel::toggleRearDisplay,
                     onStartOrResume = timerViewModel::startOrResume,
                     onPause = timerViewModel::pause,
@@ -133,6 +149,11 @@ class MainActivity : ComponentActivity() {
                     onAlarmLiveTouchStart = alarmViewModel::startLiveTouchHold,
                     onAlarmLiveTouchEnd = alarmViewModel::stopLiveTouchHold,
                     onAlarmPlayCustomPreview = alarmViewModel::playCustomTimingsPreview,
+                    onDeleteAlarmLog = alarmViewModel::deleteAlarmLog,
+                    onClearAllAlarmLogs = alarmViewModel::clearAllAlarmLogs,
+                    onRequestCameraPermission = {
+                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                    },
                     onToggleAutoUpdate = updateViewModel::setAutoCheckEnabled,
                     onCheckUpdateNow = { updateViewModel.checkForUpdate(manual = true) },
                     onDownloadAndInstall = updateViewModel::startDownloadAndInstall,

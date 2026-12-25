@@ -13,11 +13,12 @@ object AlarmCodec {
     private const val VERSION_V1 = "v1"
     private const val VERSION_V2 = "v2"
     private const val VERSION_V3 = "v3"
+    private const val VERSION_V4 = "v4"
 
     fun encode(alarms: List<AlarmItem>): String {
         return alarms.joinToString("\n") { alarm ->
             listOf(
-                VERSION_V3,
+                VERSION_V4,
                 alarm.id.toString(),
                 alarm.hour.toString(),
                 alarm.minute.toString(),
@@ -46,7 +47,9 @@ object AlarmCodec {
                 escape(alarm.nfcTagName),
                 // v3 audio A-B loop clip range
                 alarm.soundStartMs.coerceAtLeast(0L).toString(),
-                alarm.soundEndMs.coerceAtLeast(0L).toString()
+                alarm.soundEndMs.coerceAtLeast(0L).toString(),
+                // v4 wake-log episode first-trigger timestamp
+                alarm.firstTriggeredEpochMillis?.toString().orEmpty()
             ).joinToString("|")
         }
     }
@@ -63,7 +66,7 @@ object AlarmCodec {
         val parts = line.split('|')
         if (parts.size < 16) return null
         val version = parts[0]
-        if (version != VERSION_V1 && version != VERSION_V2 && version != VERSION_V3) return null
+        if (version != VERSION_V1 && version != VERSION_V2 && version != VERSION_V3 && version != VERSION_V4) return null
 
         val id = parts[1].toLongOrNull() ?: return null
         val hour = parts[2].toIntOrNull()?.coerceIn(0, 23) ?: return null
@@ -85,7 +88,7 @@ object AlarmCodec {
         val snoozeMinutes = parts[14].toIntOrNull()?.coerceIn(0, 30) ?: 5
         val snoozeUntil = parts[15].toLongOrNull()
 
-        val hasV2 = (version == VERSION_V2 || version == VERSION_V3) && parts.size >= 26
+        val hasV2 = (version == VERSION_V2 || version == VERSION_V3 || version == VERSION_V4) && parts.size >= 26
         val maxSnoozeCount = if (hasV2) (parts[16].toIntOrNull()?.coerceIn(0, 10) ?: 3) else 3
         val snoozeUsedCount = if (hasV2) (parts[17].toIntOrNull()?.coerceAtLeast(0) ?: 0) else 0
         val deadlineEnabled = if (hasV2) parts[18] == "1" else false
@@ -97,9 +100,12 @@ object AlarmCodec {
         val nfcTagUid = if (hasV2) unescape(parts[24]).ifBlank { null } else null
         val nfcTagName = if (hasV2) unescape(parts[25]) else ""
 
-        val hasV3 = version == VERSION_V3 && parts.size >= 28
+        val hasV3 = (version == VERSION_V3 || version == VERSION_V4) && parts.size >= 28
         val soundStartMs = if (hasV3) (parts[26].toLongOrNull()?.coerceAtLeast(0L) ?: 0L) else 0L
         val soundEndMs = if (hasV3) (parts[27].toLongOrNull()?.coerceAtLeast(0L) ?: 0L) else 0L
+
+        val hasV4 = version == VERSION_V4 && parts.size >= 29
+        val firstTriggeredEpoch = if (hasV4) parts[28].toLongOrNull() else null
 
         return AlarmItem(
             id = id,
@@ -128,7 +134,8 @@ object AlarmCodec {
             missionTargetCount = missionTargetCount,
             missionDifficulty = missionDifficulty,
             nfcTagUid = nfcTagUid,
-            nfcTagName = nfcTagName
+            nfcTagName = nfcTagName,
+            firstTriggeredEpochMillis = firstTriggeredEpoch
         )
     }
 

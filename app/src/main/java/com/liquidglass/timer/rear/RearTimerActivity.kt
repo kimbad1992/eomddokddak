@@ -12,7 +12,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -21,24 +20,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Alarm
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Snooze
-import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Snooze
+import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalView
@@ -51,20 +49,22 @@ import com.liquidglass.timer.alarm.ActiveRingingAlarm
 import com.liquidglass.timer.alarm.AlarmForegroundService
 import com.liquidglass.timer.alarm.AlarmRepository
 import com.liquidglass.timer.data.TimerRepository
+import com.liquidglass.timer.model.LiquidThemePalette
 import com.liquidglass.timer.model.TimerStatus
 import com.liquidglass.timer.model.TimerUiState
 import com.liquidglass.timer.model.formatMillisToClock
 import com.liquidglass.timer.service.TimerForegroundService
-import com.liquidglass.timer.ui.components.LiquidAuroraBackground
-import com.liquidglass.timer.ui.components.LiquidGlassButton
-import com.liquidglass.timer.ui.theme.LiquidColors
 import com.liquidglass.timer.ui.theme.LiquidGlassTimerTheme
-import com.liquidglass.timer.ui.theme.LocalLiquidAccent
+import com.liquidglass.timer.ui.theme.rememberThemeWallpaper
+import com.liquidglass.timer.ui.theme.toGlassomThemeSpec
+import dev.glassomui.GlassomBackdrop
+import dev.glassomui.GlassomButton
+import dev.glassomui.GlassomButtonVariant
+import dev.glassomui.LocalGlassomPalette
 
 /**
  * Dedicated compact landscape UI rendered on the Xiaomi 18 Pro Max Rear Display
- * (976 x 596 OLED, displayId=1). Prioritizes an actively ringing Alarm with
- * Dismiss/Snooze touch controls, and otherwise displays the live Timer UI.
+ * (976 x 596 OLED, displayId=1) powered by official GlassomUI 3.4.0 [GlassomBackdrop].
  */
 class RearTimerActivity : ComponentActivity() {
 
@@ -92,6 +92,8 @@ class RearTimerActivity : ComponentActivity() {
                 if (activeAlarm != null) {
                     RearAlarmRingingScreen(
                         ringing = activeAlarm,
+                        themePalette = uiState.themePalette,
+                        glassOpacity = uiState.glassOpacity,
                         onDismiss = {
                             AlarmForegroundService.sendAction(
                                 context = this,
@@ -168,15 +170,26 @@ class RearTimerActivity : ComponentActivity() {
 @Composable
 private fun RearAlarmRingingScreen(
     ringing: ActiveRingingAlarm,
+    themePalette: LiquidThemePalette,
+    glassOpacity: Int,
     onDismiss: () -> Unit,
     onSnooze: () -> Unit
 ) {
-    val accent = LocalLiquidAccent.current
+    val spec = remember(themePalette) { themePalette.toGlassomThemeSpec() }
+    val themeWallpaper = rememberThemeWallpaper(themePalette)
     val view = LocalView.current
     val alarm = ringing.alarm
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        LiquidAuroraBackground(status = TimerStatus.FINISHED)
+    GlassomBackdrop(
+        modifier = Modifier.fillMaxSize(),
+        darkTheme = spec.darkTheme,
+        opacityPercent = glassOpacity,
+        wallpaper = themeWallpaper,
+        preset = spec.preset,
+        brand = spec.brand,
+        reduceTransparency = spec.reduceTransparency
+    ) {
+        val palette = LocalGlassomPalette.current
 
         Row(
             modifier = Modifier
@@ -185,7 +198,6 @@ private fun RearAlarmRingingScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Left: Pulsing Coral Alarm Ring
             Box(
                 modifier = Modifier.size(146.dp),
                 contentAlignment = Alignment.Center
@@ -194,31 +206,22 @@ private fun RearAlarmRingingScreen(
                     val stroke = 10.dp.toPx()
                     val inset = stroke / 2f + 4.dp.toPx()
                     val d = size.minDimension - inset * 2f
-                    val arcSize = Size(d, d)
-                    val topLeft = Offset(inset, inset)
-                    val center = Offset(size.width / 2f, size.height / 2f)
-
                     drawArc(
-                        brush = Brush.sweepGradient(
-                            0f to LiquidColors.AlarmCoral,
-                            0.5f to LiquidColors.AlarmAmber,
-                            1f to LiquidColors.AlarmCoral,
-                            center = center
-                        ),
+                        color = palette.danger,
                         startAngle = -90f,
                         sweepAngle = 360f,
                         useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
+                        topLeft = Offset(inset, inset),
+                        size = Size(d, d),
                         style = Stroke(width = stroke, cap = StrokeCap.Round)
                     )
                 }
 
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
-                        imageVector = Icons.Rounded.Alarm,
+                        imageVector = Icons.Outlined.Alarm,
                         contentDescription = "알람",
-                        tint = LiquidColors.AlarmCoral,
+                        tint = palette.danger,
                         modifier = Modifier.size(22.dp)
                     )
                     Spacer(modifier = Modifier.height(2.dp))
@@ -229,12 +232,11 @@ private fun RearAlarmRingingScreen(
                             fontWeight = FontWeight.SemiBold,
                             fontFeatureSettings = "tnum"
                         ),
-                        color = accent.textPrimary
+                        color = palette.ink
                     )
                 }
             }
 
-            // Right: Alarm Title + Rear Touch Dismiss / Snooze Controls
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -247,14 +249,14 @@ private fun RearAlarmRingingScreen(
                         ringing.isFromSnooze -> "엄똑딱 · 다시 알림"
                         else -> "엄똑딱 알람"
                     },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = LiquidColors.AlarmCoral
+                    style = MaterialTheme.typography.labelLarge,
+                    color = palette.danger
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = alarm.label.ifBlank { "${alarm.formattedPeriodKr} ${alarm.formattedTime12} 알람" },
-                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp),
-                    color = accent.textPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.ink,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -265,100 +267,60 @@ private fun RearAlarmRingingScreen(
                     Text(
                         text = "메인 화면에서 [${alarm.missionSummary}] 완료 후 해제",
                         style = MaterialTheme.typography.labelMedium,
-                        color = accent.textSecondary,
+                        color = palette.muted,
                         maxLines = 2
                     )
                     if (ringing.canSnooze) {
                         Spacer(modifier = Modifier.height(8.dp))
-                        LiquidGlassButton(
+                        GlassomButton(
+                            text = "${alarm.snoozeMinutes}분 뒤 다시 알림",
                             onClick = {
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                 onSnooze()
                             },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(42.dp),
-                            cornerRadius = 21.dp,
-                            contentPadding = PaddingValues(horizontal = 10.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            variant = GlassomButtonVariant.Default,
+                            fullWidth = true,
+                            leadingIcon = {
                                 Icon(
-                                    imageVector = Icons.Rounded.Snooze,
+                                    imageVector = Icons.Outlined.Snooze,
                                     contentDescription = "스누즈",
-                                    tint = accent.textPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "${alarm.snoozeMinutes}분 뒤 다시 알림",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = accent.textPrimary
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
-                        }
+                        )
                     }
                 } else {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        LiquidGlassButton(
+                        GlassomButton(
+                            text = "알람 끄기",
                             onClick = {
                                 view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                                 onDismiss()
                             },
-                            modifier = Modifier
-                                .weight(1.25f)
-                                .height(48.dp),
-                            cornerRadius = 24.dp,
-                            accentColor = LiquidColors.AlarmCoral,
-                            isActive = true,
-                            luminousFill = true,
-                            contentPadding = PaddingValues(horizontal = 10.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            variant = GlassomButtonVariant.Primary,
+                            modifier = Modifier.weight(1.25f),
+                            leadingIcon = {
                                 Icon(
-                                    imageVector = Icons.Rounded.Stop,
+                                    imageVector = Icons.Outlined.Stop,
                                     contentDescription = "알람 끄기",
-                                    tint = androidx.compose.ui.graphics.Color.White,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "알람 끄기",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = androidx.compose.ui.graphics.Color.White
-                                )
                             }
-                        }
+                        )
 
                         if (ringing.canSnooze) {
-                            LiquidGlassButton(
+                            GlassomButton(
+                                text = "${alarm.snoozeMinutes}분 뒤",
                                 onClick = {
                                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                     onSnooze()
                                 },
-                                modifier = Modifier
-                                    .weight(0.85f)
-                                    .height(48.dp),
-                                cornerRadius = 24.dp,
-                                contentPadding = PaddingValues(horizontal = 8.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Snooze,
-                                        contentDescription = "스누즈",
-                                        tint = accent.textPrimary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = "${alarm.snoozeMinutes}분 뒤",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = accent.textPrimary
-                                    )
-                                }
-                            }
+                                variant = GlassomButtonVariant.Default,
+                                modifier = Modifier.weight(0.85f)
+                            )
                         }
                     }
                 }
@@ -374,7 +336,8 @@ private fun RearTimerScreen(
     onAddOneMinute: () -> Unit,
     onStopAlarm: () -> Unit
 ) {
-    val accent = LocalLiquidAccent.current
+    val spec = remember(uiState.themePalette) { uiState.themePalette.toGlassomThemeSpec() }
+    val themeWallpaper = rememberThemeWallpaper(uiState.themePalette)
     val view = LocalView.current
 
     val displayMillis = if (uiState.status == TimerStatus.IDLE) {
@@ -386,8 +349,16 @@ private fun RearTimerScreen(
     val isUrgent = uiState.status == TimerStatus.FINISHED ||
         (uiState.status == TimerStatus.RUNNING && uiState.remainingMillis in 1L..10_000L)
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        LiquidAuroraBackground(status = uiState.status)
+    GlassomBackdrop(
+        modifier = Modifier.fillMaxSize(),
+        darkTheme = spec.darkTheme,
+        opacityPercent = uiState.glassOpacity,
+        wallpaper = themeWallpaper,
+        preset = spec.preset,
+        brand = spec.brand,
+        reduceTransparency = spec.reduceTransparency
+    ) {
+        val palette = LocalGlassomPalette.current
 
         Row(
             modifier = Modifier
@@ -406,10 +377,9 @@ private fun RearTimerScreen(
                     val d = size.minDimension - inset * 2f
                     val arcSize = Size(d, d)
                     val topLeft = Offset(inset, inset)
-                    val center = Offset(size.width / 2f, size.height / 2f)
 
                     drawArc(
-                        color = (if (accent.isLight) androidx.compose.ui.graphics.Color.Black else androidx.compose.ui.graphics.Color.White).copy(alpha = 0.12f),
+                        color = palette.border,
                         startAngle = -90f,
                         sweepAngle = 360f,
                         useCenter = false,
@@ -419,29 +389,12 @@ private fun RearTimerScreen(
                     )
 
                     val sweep = when (uiState.status) {
-                        TimerStatus.FINISHED -> 360f
-                        TimerStatus.IDLE -> 360f
+                        TimerStatus.FINISHED, TimerStatus.IDLE -> 360f
                         else -> 360f * uiState.progress.coerceIn(0f, 1f)
                     }
 
-                    val brush = if (isUrgent) {
-                        Brush.sweepGradient(
-                            0f to LiquidColors.AlarmCoral,
-                            0.5f to LiquidColors.AlarmAmber,
-                            1f to LiquidColors.AlarmCoral,
-                            center = center
-                        )
-                    } else {
-                        Brush.sweepGradient(
-                            0f to accent.primary,
-                            0.5f to accent.secondary,
-                            1f to accent.tertiary,
-                            center = center
-                        )
-                    }
-
                     drawArc(
-                        brush = brush,
+                        color = if (isUrgent) palette.danger else palette.progress,
                         startAngle = -90f,
                         sweepAngle = sweep,
                         useCenter = false,
@@ -460,7 +413,7 @@ private fun RearTimerScreen(
                             TimerStatus.FINISHED -> "완료!"
                         },
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (isUrgent) LiquidColors.AlarmCoral else accent.primary
+                        color = if (isUrgent) palette.danger else palette.accent
                     )
                     Text(
                         text = clockText,
@@ -469,7 +422,7 @@ private fun RearTimerScreen(
                             fontWeight = FontWeight.Medium,
                             fontFeatureSettings = "tnum"
                         ),
-                        color = accent.textPrimary
+                        color = palette.ink
                     )
                 }
             }
@@ -482,8 +435,8 @@ private fun RearTimerScreen(
             ) {
                 Text(
                     text = "엄똑딱",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = accent.primary
+                    style = MaterialTheme.typography.labelLarge,
+                    color = palette.accent
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
@@ -492,8 +445,8 @@ private fun RearTimerScreen(
                     } else {
                         uiState.headerBadgeLabel
                     },
-                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-                    color = accent.textPrimary
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.ink
                 )
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -503,53 +456,32 @@ private fun RearTimerScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        LiquidGlassButton(
+                        GlassomButton(
+                            text = "진동 끄기",
                             onClick = {
                                 view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                                 onStopAlarm()
                             },
-                            modifier = Modifier
-                                .weight(1.3f)
-                                .height(46.dp),
-                            cornerRadius = 23.dp,
-                            accentColor = LiquidColors.AlarmCoral,
-                            isActive = true,
-                            luminousFill = true,
-                            contentPadding = PaddingValues(horizontal = 10.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            variant = GlassomButtonVariant.Primary,
+                            modifier = Modifier.weight(1.3f),
+                            leadingIcon = {
                                 Icon(
-                                    imageVector = Icons.Rounded.Stop,
+                                    imageVector = Icons.Outlined.Stop,
                                     contentDescription = "진동 끄기",
-                                    tint = androidx.compose.ui.graphics.Color.White,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "진동 끄기",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = androidx.compose.ui.graphics.Color.White
-                                )
                             }
-                        }
+                        )
 
-                        LiquidGlassButton(
+                        GlassomButton(
+                            text = "+1분",
                             onClick = {
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                 onAddOneMinute()
                             },
-                            modifier = Modifier
-                                .weight(0.7f)
-                                .height(46.dp),
-                            cornerRadius = 23.dp,
-                            contentPadding = PaddingValues(horizontal = 8.dp)
-                        ) {
-                            Text(
-                                text = "+1분",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = accent.textPrimary
-                            )
-                        }
+                            variant = GlassomButtonVariant.Default,
+                            modifier = Modifier.weight(0.7f)
+                        )
                     }
                 } else {
                     Row(
@@ -557,66 +489,44 @@ private fun RearTimerScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         val isRunning = uiState.status == TimerStatus.RUNNING
-                        LiquidGlassButton(
+                        GlassomButton(
+                            text = when (uiState.status) {
+                                TimerStatus.RUNNING -> "일시정지"
+                                TimerStatus.PAUSED -> "재개"
+                                else -> "시작"
+                            },
                             onClick = {
                                 view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                                 onToggleStartPause()
                             },
-                            modifier = Modifier
-                                .weight(1.3f)
-                                .height(46.dp),
-                            cornerRadius = 23.dp,
-                            accentColor = accent.primary,
-                            isActive = true,
-                            luminousFill = true,
-                            contentPadding = PaddingValues(horizontal = 10.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            variant = GlassomButtonVariant.Primary,
+                            modifier = Modifier.weight(1.3f),
+                            leadingIcon = {
                                 Icon(
-                                    imageVector = if (isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    imageVector = if (isRunning) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                                     contentDescription = if (isRunning) "일시정지" else "시작",
-                                    tint = accent.onPrimary,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = when (uiState.status) {
-                                        TimerStatus.RUNNING -> "일시정지"
-                                        TimerStatus.PAUSED -> "재개"
-                                        else -> "시작"
-                                    },
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = accent.onPrimary
-                                )
                             }
-                        }
+                        )
 
                         if (uiState.status != TimerStatus.IDLE) {
-                            LiquidGlassButton(
+                            GlassomButton(
+                                text = "1분",
                                 onClick = {
                                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                     onAddOneMinute()
                                 },
-                                modifier = Modifier
-                                    .weight(0.7f)
-                                    .height(46.dp),
-                                cornerRadius = 23.dp,
-                                contentPadding = PaddingValues(horizontal = 8.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                variant = GlassomButtonVariant.Default,
+                                modifier = Modifier.weight(0.7f),
+                                leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Rounded.Add,
+                                        imageVector = Icons.Outlined.Add,
                                         contentDescription = "1분 추가",
-                                        tint = accent.textPrimary,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = "1분",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = accent.textPrimary
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
-                            }
+                            )
                         }
                     }
                 }

@@ -7,13 +7,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,61 +20,46 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Smartphone
-import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.liquidglass.timer.model.LiquidThemePalette
 import com.liquidglass.timer.model.TimerStatus
 import com.liquidglass.timer.model.TimerUiState
 import com.liquidglass.timer.model.VibrationPattern
 import com.liquidglass.timer.ui.components.LiquidDurationPicker
-import com.liquidglass.timer.ui.components.LiquidGlassButton
-import com.liquidglass.timer.ui.components.LiquidGlassSurface
 import com.liquidglass.timer.ui.components.LiquidTimerDial
-import com.liquidglass.timer.ui.components.VibrationCustomizerDialog
-import com.liquidglass.timer.ui.theme.LiquidColors
-import com.liquidglass.timer.ui.theme.LocalLiquidAccent
-import com.liquidglass.timer.ui.theme.toAccentPalette
+import dev.glassomui.GlassomButton
+import dev.glassomui.GlassomButtonVariant
+import dev.glassomui.GlassomCard
+import dev.glassomui.GlassomChoicePill
+import dev.glassomui.GlassomIconButton
+import dev.glassomui.GlassomSlider
+import dev.glassomui.LocalGlassomPalette
 import kotlin.math.roundToInt
 
 private val QuickPresetMinutes = listOf(1, 3, 5, 10, 15, 30)
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TimerTabContent(
     uiState: TimerUiState,
@@ -86,10 +69,7 @@ fun TimerTabContent(
     onPresetSelect: (Int) -> Unit,
     onVibrationIntensityChange: (Int, Boolean) -> Unit,
     onSelectVibrationPattern: (VibrationPattern) -> Unit,
-    onSaveCustomVibration: (List<Long>) -> Unit,
-    onLiveTouchStart: () -> Unit,
-    onLiveTouchEnd: () -> Unit,
-    onPlayCustomPreview: (List<Long>) -> Unit,
+    onOpenVibrationCustomizer: () -> Unit,
     onTogglePreview: () -> Unit,
     onStartOrResume: () -> Unit,
     onPause: () -> Unit,
@@ -99,93 +79,123 @@ fun TimerTabContent(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
-    var showVibrationCustomizer by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Center Hero: Duration Picker (IDLE) <-> Liquid Dial (ACTIVE / FINISHED)
-        Box(
+        LazyColumn(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentAlignment = Alignment.Center
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(vertical = 4.dp)
         ) {
-            AnimatedContent(
-                targetState = uiState.status == TimerStatus.IDLE,
-                transitionSpec = {
-                    (fadeIn(tween(280)) + scaleIn(initialScale = 0.94f, animationSpec = tween(280)))
-                        .togetherWith(fadeOut(tween(200)))
-                },
-                label = "hero_transition"
-            ) { isIdle ->
-                if (isIdle) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        LiquidDurationPicker(
-                            hours = uiState.selectedHours,
-                            minutes = uiState.selectedMinutes,
-                            seconds = uiState.selectedSeconds,
-                            onHoursChange = onHoursChange,
-                            onMinutesChange = onMinutesChange,
-                            onSecondsChange = onSecondsChange
-                        )
+            item(key = "timer_hero") {
+                AnimatedContent(
+                    targetState = uiState.status == TimerStatus.IDLE,
+                    transitionSpec = {
+                        (fadeIn(tween(260)) + scaleIn(initialScale = 0.96f, animationSpec = tween(260)))
+                            .togetherWith(fadeOut(tween(180)))
+                    },
+                    label = "hero_transition"
+                ) { isIdle ->
+                    if (isIdle) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            LiquidDurationPicker(
+                                hours = uiState.selectedHours,
+                                minutes = uiState.selectedMinutes,
+                                seconds = uiState.selectedSeconds,
+                                onHoursChange = onHoursChange,
+                                onMinutesChange = onMinutesChange,
+                                onSecondsChange = onSecondsChange
+                            )
 
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        PresetChipsRow(
-                            selectedHours = uiState.selectedHours,
-                            selectedMinutes = uiState.selectedMinutes,
-                            selectedSeconds = uiState.selectedSeconds,
-                            onSelectPreset = { presetMin ->
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                onPresetSelect(presetMin)
+                            // Quick presets in a balanced 3×2 uniform grid (every pill >= 44dp, no orphan wrap)
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                QuickPresetMinutes.chunked(3).forEach { rowPresets ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        rowPresets.forEach { minutes ->
+                                            val isSelected = uiState.selectedHours == 0 &&
+                                                uiState.selectedMinutes == minutes &&
+                                                uiState.selectedSeconds == 0
+                                            GlassomChoicePill(
+                                                text = "${minutes}분",
+                                                selected = isSelected,
+                                                onClick = {
+                                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                    onPresetSelect(minutes)
+                                                },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(CircleShape)
+                                            )
+                                        }
+                                    }
+                                }
                             }
-                        )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            LiquidTimerDial(
+                                remainingMillis = uiState.remainingMillis,
+                                progress = uiState.progress,
+                                status = uiState.status,
+                                expectedEndTimeMillis = uiState.expectedEndTimeMillis
+                            )
+                        }
                     }
-                } else {
-                    LiquidTimerDial(
-                        remainingMillis = uiState.remainingMillis,
-                        progress = uiState.progress,
-                        status = uiState.status,
-                        expectedEndTimeMillis = uiState.expectedEndTimeMillis
-                    )
                 }
+            }
+
+            // Vibration Card built strictly with GlassomCard, GlassomChoicePill, GlassomButton & GlassomSlider
+            item(key = "vibration_controls") {
+                VibrationControlSection(
+                    vibrationIntensity = uiState.vibrationIntensity,
+                    vibrationPattern = uiState.vibrationPattern,
+                    strengthLabel = uiState.vibrationStrengthLabel,
+                    isTestingVibration = uiState.isTestingVibration,
+                    isAlarmRinging = uiState.status == TimerStatus.FINISHED,
+                    onSelectPattern = { pattern ->
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        if (pattern == VibrationPattern.CUSTOM && uiState.vibrationPattern == VibrationPattern.CUSTOM) {
+                            onOpenVibrationCustomizer()
+                        } else {
+                            onSelectVibrationPattern(pattern)
+                        }
+                    },
+                    onOpenCustomizer = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onOpenVibrationCustomizer()
+                    },
+                    onIntensityChange = onVibrationIntensityChange,
+                    onTogglePreview = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onTogglePreview()
+                    }
+                )
             }
         }
 
-        // Vibration Card (4 Patterns including Customizer + Intensity Slider + Test)
-        VibrationControlSection(
-            vibrationIntensity = uiState.vibrationIntensity,
-            vibrationPattern = uiState.vibrationPattern,
-            strengthLabel = uiState.vibrationStrengthLabel,
-            isTestingVibration = uiState.isTestingVibration,
-            isAlarmRinging = uiState.status == TimerStatus.FINISHED,
-            onSelectPattern = { pattern ->
-                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                if (pattern == VibrationPattern.CUSTOM && uiState.vibrationPattern == VibrationPattern.CUSTOM) {
-                    showVibrationCustomizer = true
-                } else {
-                    onSelectVibrationPattern(pattern)
-                }
-            },
-            onOpenCustomizer = {
-                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                showVibrationCustomizer = true
-            },
-            onIntensityChange = onVibrationIntensityChange,
-            onTogglePreview = {
-                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                onTogglePreview()
-            }
-        )
+        Spacer(modifier = Modifier.height(12.dp))
 
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Primary Timer Action Dock
+        // Primary Timer Action Dock (solid palette.progress CTA, zero gradients)
         BottomActionDock(
             uiState = uiState,
             onStartOrResume = {
@@ -210,294 +220,9 @@ fun TimerTabContent(
             }
         )
     }
-
-    if (showVibrationCustomizer) {
-        VibrationCustomizerDialog(
-            initialTimings = uiState.customVibrationTimings,
-            intensityPercent = uiState.vibrationIntensity,
-            onLiveTouchStart = onLiveTouchStart,
-            onLiveTouchEnd = onLiveTouchEnd,
-            onPlayCustom = onPlayCustomPreview,
-            onSave = { timings ->
-                onSaveCustomVibration(timings)
-                showVibrationCustomizer = false
-            },
-            onDismiss = { showVibrationCustomizer = false }
-        )
-    }
 }
 
-@Composable
-internal fun TopGlassHeader(
-    selectedPalette: LiquidThemePalette,
-    showThemePicker: Boolean,
-    hasRearDisplay: Boolean,
-    rearDisplayEnabled: Boolean,
-    showSettingsBadge: Boolean = false,
-    hasUpdateAvailable: Boolean = false,
-    onToggleRearDisplay: () -> Unit,
-    onToggleThemePicker: () -> Unit,
-    onOpenSettings: () -> Unit = {}
-) {
-    val accent = LocalLiquidAccent.current
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            LiquidGlassSurface(
-                modifier = Modifier.size(36.dp),
-                cornerRadius = 13.dp,
-                accentColor = accent.primary,
-                isActive = true
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Timer,
-                    contentDescription = null,
-                    tint = accent.primary,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = "엄똑딱",
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = accent.textPrimary
-            )
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            if (hasRearDisplay) {
-                LiquidGlassButton(
-                    onClick = onToggleRearDisplay,
-                    cornerRadius = 50.dp,
-                    accentColor = accent.primary,
-                    isActive = rearDisplayEnabled,
-                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 7.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.Smartphone,
-                            contentDescription = "후면 화면",
-                            tint = if (rearDisplayEnabled) accent.primary else accent.textMuted,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "후면",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (rearDisplayEnabled) accent.textPrimary else accent.textSecondary
-                        )
-                    }
-                }
-            }
-
-            LiquidGlassButton(
-                onClick = onToggleThemePicker,
-                cornerRadius = 50.dp,
-                accentColor = accent.primary,
-                isActive = showThemePicker,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(13.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (accent.isMinimal) {
-                                    Brush.linearGradient(listOf(accent.canvasTop, accent.primary))
-                                } else {
-                                    Brush.linearGradient(listOf(accent.primary, accent.secondary, accent.tertiary))
-                                }
-                            )
-                            .border(1.dp, accent.textPrimary.copy(alpha = 0.55f), CircleShape)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = selectedPalette.displayName,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = accent.textPrimary
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Icon(
-                        imageVector = Icons.Rounded.Palette,
-                        contentDescription = "테마 색상",
-                        tint = if (showThemePicker) accent.primary else accent.textSecondary,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
-
-            Box(contentAlignment = Alignment.TopEnd) {
-                LiquidGlassButton(
-                    onClick = onOpenSettings,
-                    modifier = Modifier.size(34.dp),
-                    cornerRadius = 17.dp,
-                    accentColor = if (hasUpdateAvailable) LiquidColors.AlarmCoral else accent.primary,
-                    isActive = hasUpdateAvailable,
-                    contentPadding = PaddingValues(0.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Settings,
-                        contentDescription = "권한 및 업데이트 설정",
-                        tint = if (hasUpdateAvailable) LiquidColors.AlarmCoral else accent.textSecondary,
-                        modifier = Modifier.size(17.dp)
-                    )
-                }
-                if (showSettingsBadge) {
-                    Box(
-                        modifier = Modifier
-                            .size(9.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (hasUpdateAvailable) LiquidColors.AlarmCoral else LiquidColors.AlarmAmber
-                            )
-                            .border(1.5.dp, accent.canvasTop, CircleShape)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun ThemeColorPaletteBar(
-    selectedPalette: LiquidThemePalette,
-    onSelectPalette: (LiquidThemePalette) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val accent = LocalLiquidAccent.current
-
-    LiquidGlassSurface(
-        modifier = modifier.fillMaxWidth(),
-        cornerRadius = 24.dp,
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp)
-    ) {
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            items(LiquidThemePalette.entries) { palette ->
-                val colors = palette.toAccentPalette()
-                val isSelected = palette == selectedPalette
-
-                Column(
-                    modifier = Modifier
-                        .width(56.dp)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) { onSelectPalette(palette) },
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (palette.isMinimal) {
-                                    Brush.linearGradient(
-                                        if (palette.isLight) {
-                                            listOf(Color(0xFFFFFFFF), Color(0xFFE2E5EC))
-                                        } else {
-                                            listOf(Color(0xFF0A0A0C), Color(0xFF2B2B32))
-                                        }
-                                    )
-                                } else {
-                                    Brush.linearGradient(
-                                        listOf(colors.primary, colors.secondary, colors.tertiary)
-                                    )
-                                }
-                            )
-                            .border(
-                                width = if (isSelected) 2.2.dp else 1.dp,
-                                color = if (isSelected) accent.primary else accent.cardRimTint,
-                                shape = CircleShape
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (isSelected) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = palette.displayName,
-                                tint = if (palette == LiquidThemePalette.MINIMAL_DARK) Color.White else colors.onPrimary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Text(
-                        text = palette.displayName,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontSize = 10.5.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                        ),
-                        color = if (isSelected) accent.textPrimary else accent.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Clip
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PresetChipsRow(
-    selectedHours: Int,
-    selectedMinutes: Int,
-    selectedSeconds: Int,
-    onSelectPreset: (Int) -> Unit
-) {
-    val accent = LocalLiquidAccent.current
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        QuickPresetMinutes.forEach { minutes ->
-            val isSelected = selectedHours == 0 && selectedMinutes == minutes && selectedSeconds == 0
-            LiquidGlassButton(
-                onClick = { onSelectPreset(minutes) },
-                modifier = Modifier.weight(1f),
-                cornerRadius = 18.dp,
-                accentColor = accent.primary,
-                isActive = isSelected,
-                luminousFill = isSelected,
-                showAmbientGlow = isSelected,
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 9.dp)
-            ) {
-                Text(
-                    text = "${minutes}분",
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontSize = 13.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                    ),
-                    color = if (isSelected) accent.onPrimary else accent.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Clip
-                )
-            }
-        }
-    }
-}
-
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VibrationControlSection(
     vibrationIntensity: Int,
@@ -510,209 +235,94 @@ private fun VibrationControlSection(
     onIntensityChange: (Int, Boolean) -> Unit,
     onTogglePreview: () -> Unit
 ) {
-    val accent = LocalLiquidAccent.current
+    val palette = LocalGlassomPalette.current
     var lastSampledStep by remember { mutableIntStateOf(vibrationIntensity / 10) }
 
-    LiquidGlassSurface(
-        modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 26.dp,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+    GlassomCard(
+        compact = true,
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(accent.primary.copy(alpha = if (accent.isMinimal) 0.12f else 0.20f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Vibration,
-                            contentDescription = "진동 설정",
-                            tint = accent.primary,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.width(10.dp))
-
-                    Column {
-                        Text(
-                            text = "진동 알림",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = accent.textPrimary
-                        )
-                        Text(
-                            text = "${vibrationPattern.displayName} · $strengthLabel",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = accent.primary
-                        )
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    LiquidGlassButton(
-                        onClick = onOpenCustomizer,
-                        enabled = !isAlarmRinging,
-                        cornerRadius = 50.dp,
-                        accentColor = accent.primary,
-                        isActive = vibrationPattern == VibrationPattern.CUSTOM,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = "진동 직접 만들기",
-                                tint = accent.textPrimary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "만들기",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = accent.textPrimary
-                            )
-                        }
-                    }
-
-                    LiquidGlassButton(
-                        onClick = onTogglePreview,
-                        enabled = !isAlarmRinging,
-                        cornerRadius = 50.dp,
-                        accentColor = accent.primary,
-                        isActive = isTestingVibration,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = if (isTestingVibration) Icons.Rounded.Stop else Icons.Rounded.GraphicEq,
-                                contentDescription = "진동 테스트",
-                                tint = if (isTestingVibration) accent.primary else accent.textPrimary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = if (isTestingVibration) "중지" else "테스트",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = accent.textPrimary
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                VibrationPattern.entries.forEach { pattern ->
-                    val isSelected = pattern == vibrationPattern
-                    LiquidGlassButton(
-                        onClick = { onSelectPattern(pattern) },
-                        modifier = Modifier.weight(1f),
-                        cornerRadius = 14.dp,
-                        accentColor = accent.primary,
-                        isActive = isSelected,
-                        luminousFill = isSelected,
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 7.dp)
-                    ) {
-                        Text(
-                            text = pattern.displayName,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 11.5.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                            ),
-                            color = if (isSelected) accent.onPrimary else accent.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Clip
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 2.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "진동 세기",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = accent.textSecondary
-                    )
-                    Text(
-                        text = "${vibrationIntensity}%",
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = accent.primary
-                    )
-                }
-
-                Slider(
-                    value = vibrationIntensity.toFloat(),
-                    onValueChange = { rawValue ->
-                        val snapped = (rawValue / 5f).roundToInt() * 5
-                        val clamped = snapped.coerceIn(10, 100)
-                        val stepBucket = clamped / 10
-                        val shouldSample = stepBucket != lastSampledStep
-                        if (shouldSample) {
-                            lastSampledStep = stepBucket
-                        }
-                        onIntensityChange(clamped, shouldSample)
-                    },
-                    onValueChangeFinished = {
-                        onIntensityChange(vibrationIntensity, true)
-                    },
-                    valueRange = 10f..100f,
-                    steps = 17,
-                    colors = SliderDefaults.colors(
-                        thumbColor = if (accent.isLight) accent.primary else Color.White,
-                        activeTrackColor = accent.primary,
-                        inactiveTrackColor = (if (accent.isLight) Color.Black else Color.White).copy(alpha = 0.14f),
-                        activeTickColor = Color.Transparent,
-                        inactiveTickColor = (if (accent.isLight) Color.Black else Color.White).copy(alpha = 0.14f)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "진동 알림",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.ink
                 )
+                Text(
+                    text = "${vibrationPattern.displayName} · $strengthLabel",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.accent
+                )
+            }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "약하게",
-                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                        color = accent.textMuted
-                    )
-                    Text(
-                        text = "보통",
-                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                        color = accent.textMuted
-                    )
-                    Text(
-                        text = "최대",
-                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                        color = accent.textMuted
-                    )
-                }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassomButton(
+                    text = "만들기",
+                    onClick = onOpenCustomizer,
+                    enabled = !isAlarmRinging,
+                    variant = GlassomButtonVariant.Default,
+                    modifier = Modifier.clip(CircleShape),
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = "진동 직접 만들기",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
+                GlassomButton(
+                    text = if (isTestingVibration) "중지" else "테스트",
+                    onClick = onTogglePreview,
+                    enabled = !isAlarmRinging,
+                    variant = if (isTestingVibration) GlassomButtonVariant.Primary else GlassomButtonVariant.Default,
+                    modifier = Modifier.clip(CircleShape),
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (isTestingVibration) Icons.Outlined.Stop else Icons.Outlined.GraphicEq,
+                            contentDescription = "진동 테스트",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
             }
         }
+
+        // Pattern pills strictly >= 44dp via FlowRow
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            VibrationPattern.entries.forEach { pattern ->
+                GlassomChoicePill(
+                    text = pattern.displayName,
+                    selected = pattern == vibrationPattern,
+                    onClick = { onSelectPattern(pattern) },
+                    modifier = Modifier.clip(CircleShape)
+                )
+            }
+        }
+
+        // Official v3.5.0 Prism analytical vector GlassomSlider (6.2dp thin rail + crystal lens)
+        GlassomSlider(
+            label = "진동 세기",
+            value = vibrationIntensity.toFloat(),
+            onValueChange = { rawValue ->
+                val snapped = ((rawValue / 5f).roundToInt() * 5).coerceIn(10, 100)
+                val stepBucket = snapped / 10
+                val shouldSample = stepBucket != lastSampledStep
+                if (shouldSample) lastSampledStep = stepBucket
+                onIntensityChange(snapped, shouldSample)
+            },
+            valueRange = 10f..100f,
+            valueLabel = "${vibrationIntensity}%",
+            glassBarContainer = false
+        )
     }
 }
 
@@ -725,178 +335,113 @@ private fun BottomActionDock(
     onStopAlarm: () -> Unit,
     onAddOneMinute: () -> Unit
 ) {
-    val accent = LocalLiquidAccent.current
-
     when (uiState.status) {
         TimerStatus.IDLE -> {
-            LiquidGlassButton(
+            GlassomButton(
+                text = "타이머 시작",
                 onClick = onStartOrResume,
                 enabled = uiState.canStart,
+                variant = GlassomButtonVariant.Primary,
+                fullWidth = true,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp),
-                cornerRadius = 28.dp,
-                accentColor = accent.primary,
-                isActive = uiState.canStart,
-                luminousFill = uiState.canStart,
-                showAmbientGlow = uiState.canStart
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
+                    .height(54.dp)
+                    .clip(CircleShape),
+                leadingIcon = {
                     Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
+                        imageVector = Icons.Outlined.PlayArrow,
                         contentDescription = "시작",
-                        tint = if (uiState.canStart) accent.onPrimary else accent.textMuted,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "타이머 시작",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = if (uiState.canStart) accent.onPrimary else accent.textMuted
+                        modifier = Modifier.size(22.dp)
                     )
                 }
-            }
+            )
         }
 
         TimerStatus.RUNNING, TimerStatus.PAUSED -> {
             val isRunning = uiState.status == TimerStatus.RUNNING
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                LiquidGlassButton(
+                GlassomIconButton(
+                    contentDescription = "초기화",
                     onClick = onReset,
-                    modifier = Modifier.size(56.dp),
-                    cornerRadius = 28.dp,
-                    contentPadding = PaddingValues(0.dp)
+                    size = 54.dp
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Refresh,
+                        imageVector = Icons.Outlined.Refresh,
                         contentDescription = "초기화",
-                        tint = accent.textPrimary,
                         modifier = Modifier.size(22.dp)
                     )
                 }
 
-                LiquidGlassButton(
+                GlassomButton(
+                    text = if (isRunning) "일시정지" else "다시 시작",
                     onClick = { if (isRunning) onPause() else onStartOrResume() },
+                    variant = GlassomButtonVariant.Primary,
                     modifier = Modifier
                         .weight(1f)
-                        .height(56.dp),
-                    cornerRadius = 28.dp,
-                    accentColor = accent.primary,
-                    isActive = true,
-                    luminousFill = true,
-                    showAmbientGlow = true
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
+                        .height(54.dp)
+                        .clip(CircleShape),
+                    leadingIcon = {
                         Icon(
-                            imageVector = if (isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            imageVector = if (isRunning) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                             contentDescription = if (isRunning) "일시정지" else "재개",
-                            tint = accent.onPrimary,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (isRunning) "일시정지" else "다시 시작",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = accent.onPrimary
+                            modifier = Modifier.size(22.dp)
                         )
                     }
-                }
+                )
 
-                LiquidGlassButton(
+                GlassomButton(
+                    text = "+1분",
                     onClick = onAddOneMinute,
-                    modifier = Modifier.size(56.dp),
-                    cornerRadius = 28.dp,
-                    contentPadding = PaddingValues(0.dp)
-                ) {
-                    Text(
-                        text = "+1분",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = accent.textPrimary
-                    )
-                }
+                    variant = GlassomButtonVariant.Default,
+                    modifier = Modifier
+                        .height(54.dp)
+                        .clip(CircleShape)
+                )
             }
         }
 
         TimerStatus.FINISHED -> {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                LiquidGlassButton(
+                GlassomButton(
+                    text = "진동 끄기",
                     onClick = onStopAlarm,
+                    variant = GlassomButtonVariant.Primary,
                     modifier = Modifier
-                        .weight(1.4f)
-                        .height(58.dp),
-                    cornerRadius = 29.dp,
-                    accentColor = LiquidColors.AlarmCoral,
-                    isActive = true,
-                    luminousFill = true,
-                    showAmbientGlow = true
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
+                        .weight(1.3f)
+                        .height(54.dp)
+                        .clip(CircleShape),
+                    leadingIcon = {
                         Icon(
-                            imageVector = Icons.Rounded.Stop,
+                            imageVector = Icons.Outlined.Stop,
                             contentDescription = "진동 끄기",
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "진동 끄기",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = Color.White
+                            modifier = Modifier.size(22.dp)
                         )
                     }
-                }
+                )
 
-                LiquidGlassButton(
+                GlassomButton(
+                    text = "1분 연장",
                     onClick = onAddOneMinute,
+                    variant = GlassomButtonVariant.Default,
                     modifier = Modifier
                         .weight(0.8f)
-                        .height(58.dp),
-                    cornerRadius = 29.dp
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
+                        .height(54.dp)
+                        .clip(CircleShape),
+                    leadingIcon = {
                         Icon(
-                            imageVector = Icons.Rounded.Add,
+                            imageVector = Icons.Outlined.Add,
                             contentDescription = "1분 연장",
-                            tint = accent.textPrimary,
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(modifier = Modifier.width(2.dp))
-                        Text(
-                            text = "1분 연장",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = accent.textPrimary
-                        )
                     }
-                }
+                )
             }
         }
     }

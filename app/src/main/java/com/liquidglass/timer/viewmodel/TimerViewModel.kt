@@ -100,6 +100,10 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateGlassOpacity(opacityPercent: Int) {
+        TimerRepository.setGlassOpacity(opacityPercent)
+    }
+
     fun toggleRearDisplay() {
         val newValue = !uiState.value.rearDisplayEnabled
         TimerRepository.setRearDisplayEnabled(newValue)

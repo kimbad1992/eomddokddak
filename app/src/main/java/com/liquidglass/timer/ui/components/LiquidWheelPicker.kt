@@ -1,6 +1,12 @@
 package com.liquidglass.timer.ui.components
 
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -14,34 +20,73 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.liquidglass.timer.ui.theme.LiquidColors
-import com.liquidglass.timer.ui.theme.LocalLiquidAccent
+import dev.glassomui.GlassomButton
+import dev.glassomui.GlassomButtonVariant
+import dev.glassomui.GlassomCard
+import dev.glassomui.GlassomTokens
+import dev.glassomui.LocalGlassomPalette
 import java.util.Locale
 import kotlin.math.abs
 
 /**
- * Three-column Liquid Glass drum wheel picker (Hours / Minutes / Seconds)
- * with circular wrap-around scrolling, snap physics, and tactile haptic ticks.
+ * Pure Kotlin helper for inline numeric time field sanitization and clamping.
+ */
+object TimeInputParser {
+    fun sanitizeDigits(raw: String): String = raw.filter(Char::isDigit).take(2)
+
+    fun parseClamped(raw: String, maxValue: Int): Int? {
+        val digits = sanitizeDigits(raw)
+        if (digits.isEmpty()) return null
+        return digits.toIntOrNull()?.coerceIn(0, maxValue)
+    }
+
+    fun formatTwoDigits(value: Int): String = String.format(Locale.US, "%02d", value.coerceAtLeast(0))
+}
+
+/**
+ * Three-column GlassomUI 3.4.0 drum wheel picker (Hours / Minutes / Seconds) wrapped in a
+ * single-level [GlassomCard] with tap-to-type inline numeric keyboard input.
  */
 @Composable
 fun LiquidDurationPicker(
@@ -53,85 +98,341 @@ fun LiquidDurationPicker(
     onSecondsChange: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    LiquidGlassSurface(
-        modifier = modifier.fillMaxWidth(),
-        cornerRadius = 32.dp,
-        showAmbientGlow = false,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp)
+    val palette = LocalGlassomPalette.current
+    val view = LocalView.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    var isKeyboardMode by remember { mutableStateOf(false) }
+    var focusTarget by remember { mutableIntStateOf(1) }
+
+    var hourField by remember {
+        mutableStateOf(TextFieldValue(TimeInputParser.formatTwoDigits(hours), TextRange(2)))
+    }
+    var minuteField by remember {
+        mutableStateOf(TextFieldValue(TimeInputParser.formatTwoDigits(minutes), TextRange(2)))
+    }
+    var secondField by remember {
+        mutableStateOf(TextFieldValue(TimeInputParser.formatTwoDigits(seconds), TextRange(2)))
+    }
+
+    val hourFocus = remember { FocusRequester() }
+    val minuteFocus = remember { FocusRequester() }
+    val secondFocus = remember { FocusRequester() }
+
+    LaunchedEffect(hours, minutes, seconds, isKeyboardMode) {
+        if (!isKeyboardMode) {
+            hourField = TextFieldValue(TimeInputParser.formatTwoDigits(hours), TextRange(2))
+            minuteField = TextFieldValue(TimeInputParser.formatTwoDigits(minutes), TextRange(2))
+            secondField = TextFieldValue(TimeInputParser.formatTwoDigits(seconds), TextRange(2))
+        } else {
+            if (hourField.text.isNotEmpty() && TimeInputParser.parseClamped(hourField.text, 23) != hours) {
+                val formatted = TimeInputParser.formatTwoDigits(hours)
+                hourField = TextFieldValue(formatted, TextRange(formatted.length))
+            }
+            if (minuteField.text.isNotEmpty() && TimeInputParser.parseClamped(minuteField.text, 59) != minutes) {
+                val formatted = TimeInputParser.formatTwoDigits(minutes)
+                minuteField = TextFieldValue(formatted, TextRange(formatted.length))
+            }
+            if (secondField.text.isNotEmpty() && TimeInputParser.parseClamped(secondField.text, 59) != seconds) {
+                val formatted = TimeInputParser.formatTwoDigits(seconds)
+                secondField = TextFieldValue(formatted, TextRange(formatted.length))
+            }
+        }
+    }
+
+    LaunchedEffect(isKeyboardMode, focusTarget) {
+        if (isKeyboardMode) {
+            when (focusTarget) {
+                0 -> hourFocus.requestFocus()
+                1 -> minuteFocus.requestFocus()
+                else -> secondFocus.requestFocus()
+            }
+            keyboardController?.show()
+        }
+    }
+
+    fun enterKeyboardMode(fieldIndex: Int) {
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        hourField = TextFieldValue(
+            TimeInputParser.formatTwoDigits(hours),
+            if (fieldIndex == 0) TextRange(0, 2) else TextRange(2)
+        )
+        minuteField = TextFieldValue(
+            TimeInputParser.formatTwoDigits(minutes),
+            if (fieldIndex == 1) TextRange(0, 2) else TextRange(2)
+        )
+        secondField = TextFieldValue(
+            TimeInputParser.formatTwoDigits(seconds),
+            if (fieldIndex == 2) TextRange(0, 2) else TextRange(2)
+        )
+        focusTarget = fieldIndex
+        isKeyboardMode = true
+    }
+
+    fun commitAndCloseKeyboard() {
+        TimeInputParser.parseClamped(hourField.text, 23)?.let(onHoursChange)
+        TimeInputParser.parseClamped(minuteField.text, 59)?.let(onMinutesChange)
+        TimeInputParser.parseClamped(secondField.text, 59)?.let(onSecondsChange)
+        keyboardController?.hide()
+        isKeyboardMode = false
+        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+    }
+
+    GlassomCard(
+        modifier = modifier,
+        compact = true,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
     ) {
-        Box(
-            modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.Center
-        ) {
-            // Center optical glass lens highlight bar
-            val accent = LocalLiquidAccent.current
-            LiquidGlassSurface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 24.dp)
-                    .height(54.dp),
-                cornerRadius = 18.dp,
-                accentColor = accent.primary,
-                isActive = true,
-                showAmbientGlow = false
-            ) {}
+        AnimatedContent(
+            targetState = isKeyboardMode,
+            transitionSpec = { fadeIn(tween(180)).togetherWith(fadeOut(tween(140))) },
+            label = "timer_picker_mode"
+        ) { editing ->
+            if (!editing) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        // Borderless tonal highlight pill per GlassomUI 3.4.0 (no nested outlined boxes)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 24.dp)
+                                .height(54.dp)
+                                .clip(RoundedCornerShape(GlassomTokens.RadiusDp.CONTROL.dp))
+                                .background(palette.tonal)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { enterKeyboardMode(1) }
+                        )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                CircularWheelColumn(
-                    label = "시간",
-                    range = 0..23,
-                    value = hours,
-                    onValueChange = onHoursChange,
-                    modifier = Modifier.weight(1f)
-                )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularWheelColumn(
+                                label = "시간",
+                                range = 0..23,
+                                value = hours,
+                                onValueChange = onHoursChange,
+                                onSelectedTap = { enterKeyboardMode(0) },
+                                modifier = Modifier.weight(1f)
+                            )
 
-                Text(
-                    text = ":",
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.Light
-                    ),
-                    color = accent.textSecondary.copy(alpha = 0.85f),
-                    modifier = Modifier.padding(top = 24.dp)
-                )
+                            Text(
+                                text = ":",
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontSize = 30.sp,
+                                    fontWeight = FontWeight.Light
+                                ),
+                                color = palette.muted,
+                                modifier = Modifier.padding(top = 24.dp)
+                            )
 
-                CircularWheelColumn(
-                    label = "분",
-                    range = 0..59,
-                    value = minutes,
-                    onValueChange = onMinutesChange,
-                    modifier = Modifier.weight(1f)
-                )
+                            CircularWheelColumn(
+                                label = "분",
+                                range = 0..59,
+                                value = minutes,
+                                onValueChange = onMinutesChange,
+                                onSelectedTap = { enterKeyboardMode(1) },
+                                modifier = Modifier.weight(1f)
+                            )
 
-                Text(
-                    text = ":",
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.Light
-                    ),
-                    color = accent.textSecondary.copy(alpha = 0.85f),
-                    modifier = Modifier.padding(top = 24.dp)
-                )
+                            Text(
+                                text = ":",
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontSize = 30.sp,
+                                    fontWeight = FontWeight.Light
+                                ),
+                                color = palette.muted,
+                                modifier = Modifier.padding(top = 24.dp)
+                            )
 
-                CircularWheelColumn(
-                    label = "초",
-                    range = 0..59,
-                    value = seconds,
-                    onValueChange = onSecondsChange,
-                    modifier = Modifier.weight(1f)
-                )
+                            CircularWheelColumn(
+                                label = "초",
+                                range = 0..59,
+                                value = seconds,
+                                onValueChange = onSecondsChange,
+                                onSelectedTap = { enterKeyboardMode(2) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    GlassomButton(
+                        text = "숫자 직접 입력",
+                        onClick = { enterKeyboardMode(1) },
+                        variant = GlassomButtonVariant.Ghost,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Keyboard,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Outlined.Keyboard,
+                                contentDescription = null,
+                                tint = palette.accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "타이머 직접 입력",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = palette.ink
+                            )
+                        }
+                        GlassomButton(
+                            text = "완료",
+                            onClick = { commitAndCloseKeyboard() },
+                            variant = GlassomButtonVariant.Primary,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Check,
+                                    contentDescription = "입력 완료",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        InlineNumericTimeBox(
+                            label = "시간 (0~23)",
+                            value = hourField,
+                            maxValue = 23,
+                            focusRequester = hourFocus,
+                            imeAction = ImeAction.Next,
+                            onValueChange = { next ->
+                                if (next.text == hourField.text) {
+                                    hourField = next
+                                    return@InlineNumericTimeBox
+                                }
+                                val prevLen = hourField.text.length
+                                val sanitized = TimeInputParser.sanitizeDigits(next.text)
+                                val parsed = TimeInputParser.parseClamped(sanitized, 23)
+                                val display = if (parsed != null && sanitized.toIntOrNull() != parsed) {
+                                    TimeInputParser.formatTwoDigits(parsed)
+                                } else {
+                                    sanitized
+                                }
+                                hourField = next.copy(text = display, selection = TextRange(display.length))
+                                if (parsed != null) onHoursChange(parsed)
+                                if (prevLen < 2 && display.length == 2) minuteFocus.requestFocus()
+                            },
+                            onImeAction = { minuteFocus.requestFocus() },
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        Text(
+                            text = ":",
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontSize = 30.sp,
+                                fontWeight = FontWeight.Light
+                            ),
+                            color = palette.muted,
+                            modifier = Modifier.padding(top = 22.dp, start = 4.dp, end = 4.dp)
+                        )
+
+                        InlineNumericTimeBox(
+                            label = "분 (0~59)",
+                            value = minuteField,
+                            maxValue = 59,
+                            focusRequester = minuteFocus,
+                            imeAction = ImeAction.Next,
+                            onValueChange = { next ->
+                                if (next.text == minuteField.text) {
+                                    minuteField = next
+                                    return@InlineNumericTimeBox
+                                }
+                                val prevLen = minuteField.text.length
+                                val sanitized = TimeInputParser.sanitizeDigits(next.text)
+                                val parsed = TimeInputParser.parseClamped(sanitized, 59)
+                                val display = if (parsed != null && sanitized.toIntOrNull() != parsed) {
+                                    TimeInputParser.formatTwoDigits(parsed)
+                                } else {
+                                    sanitized
+                                }
+                                minuteField = next.copy(text = display, selection = TextRange(display.length))
+                                if (parsed != null) onMinutesChange(parsed)
+                                if (prevLen < 2 && display.length == 2) secondFocus.requestFocus()
+                            },
+                            onImeAction = { secondFocus.requestFocus() },
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        Text(
+                            text = ":",
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontSize = 30.sp,
+                                fontWeight = FontWeight.Light
+                            ),
+                            color = palette.muted,
+                            modifier = Modifier.padding(top = 22.dp, start = 4.dp, end = 4.dp)
+                        )
+
+                        InlineNumericTimeBox(
+                            label = "초 (0~59)",
+                            value = secondField,
+                            maxValue = 59,
+                            focusRequester = secondFocus,
+                            imeAction = ImeAction.Done,
+                            onValueChange = { next ->
+                                if (next.text == secondField.text) {
+                                    secondField = next
+                                    return@InlineNumericTimeBox
+                                }
+                                val sanitized = TimeInputParser.sanitizeDigits(next.text)
+                                val parsed = TimeInputParser.parseClamped(sanitized, 59)
+                                val display = if (parsed != null && sanitized.toIntOrNull() != parsed) {
+                                    TimeInputParser.formatTwoDigits(parsed)
+                                } else {
+                                    sanitized
+                                }
+                                secondField = next.copy(text = display, selection = TextRange(display.length))
+                                if (parsed != null) onSecondsChange(parsed)
+                            },
+                            onImeAction = { commitAndCloseKeyboard() },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 /**
- * Two-column Liquid Glass drum wheel picker (Hour 0..23 : Minute 0..59)
- * reused by the Alarm Editor for consistent tactile circular scrolling.
+ * Two-column borderless drum wheel picker (Hour 0..23 : Minute 0..59) placed directly inside
+ * [GlassomSheet] (1-level sheet architecture: zero nested card outlines, subtle `palette.tonal`
+ * selection highlight, and tap-to-type inline numeric keyboard input).
  */
 @Composable
 fun LiquidHourMinutePicker(
@@ -141,59 +442,342 @@ fun LiquidHourMinutePicker(
     onMinuteChange: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = LocalLiquidAccent.current
-    LiquidGlassSurface(
+    val palette = LocalGlassomPalette.current
+    val view = LocalView.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    var isKeyboardMode by remember { mutableStateOf(false) }
+    var focusTarget by remember { mutableIntStateOf(0) }
+
+    var hourField by remember {
+        mutableStateOf(TextFieldValue(TimeInputParser.formatTwoDigits(hour), TextRange(2)))
+    }
+    var minuteField by remember {
+        mutableStateOf(TextFieldValue(TimeInputParser.formatTwoDigits(minute), TextRange(2)))
+    }
+
+    val hourFocus = remember { FocusRequester() }
+    val minuteFocus = remember { FocusRequester() }
+
+    LaunchedEffect(hour, minute, isKeyboardMode) {
+        if (!isKeyboardMode) {
+            hourField = TextFieldValue(TimeInputParser.formatTwoDigits(hour), TextRange(2))
+            minuteField = TextFieldValue(TimeInputParser.formatTwoDigits(minute), TextRange(2))
+        }
+    }
+
+    LaunchedEffect(isKeyboardMode, focusTarget) {
+        if (isKeyboardMode) {
+            if (focusTarget == 0) hourFocus.requestFocus() else minuteFocus.requestFocus()
+            keyboardController?.show()
+        }
+    }
+
+    fun enterKeyboardMode(fieldIndex: Int) {
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        hourField = TextFieldValue(
+            TimeInputParser.formatTwoDigits(hour),
+            if (fieldIndex == 0) TextRange(0, 2) else TextRange(2)
+        )
+        minuteField = TextFieldValue(
+            TimeInputParser.formatTwoDigits(minute),
+            if (fieldIndex == 1) TextRange(0, 2) else TextRange(2)
+        )
+        focusTarget = fieldIndex
+        isKeyboardMode = true
+    }
+
+    fun commitAndCloseKeyboard() {
+        TimeInputParser.parseClamped(hourField.text, 23)?.let(onHourChange)
+        TimeInputParser.parseClamped(minuteField.text, 59)?.let(onMinuteChange)
+        keyboardController?.hide()
+        isKeyboardMode = false
+        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+    }
+
+    AnimatedContent(
+        targetState = isKeyboardMode,
+        transitionSpec = { fadeIn(tween(180)).togetherWith(fadeOut(tween(140))) },
         modifier = modifier.fillMaxWidth(),
-        cornerRadius = 28.dp,
-        showAmbientGlow = false,
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)
-    ) {
-        Box(
-            modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.Center
-        ) {
-            LiquidGlassSurface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 24.dp)
-                    .height(54.dp),
-                cornerRadius = 18.dp,
-                accentColor = accent.primary,
-                isActive = true,
-                showAmbientGlow = false
-            ) {}
-
-            Row(
+        label = "alarm_picker_mode"
+    ) { editing ->
+        if (!editing) {
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                CircularWheelColumn(
-                    label = if (hour < 12) "시 (오전)" else "시 (오후)",
-                    range = 0..23,
-                    value = hour,
-                    onValueChange = onHourChange,
-                    modifier = Modifier.weight(1f)
-                )
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    // Subtle borderless tonal selection bar (no solid outline inside sheet)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 24.dp)
+                            .height(54.dp)
+                            .clip(RoundedCornerShape(GlassomTokens.RadiusDp.CONTROL.dp))
+                            .background(palette.tonal)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { enterKeyboardMode(0) }
+                    )
 
-                Text(
-                    text = ":",
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.Light
-                    ),
-                    color = accent.textSecondary.copy(alpha = 0.85f),
-                    modifier = Modifier.padding(top = 24.dp)
-                )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularWheelColumn(
+                            label = if (hour < 12) "시 (오전)" else "시 (오후)",
+                            range = 0..23,
+                            value = hour,
+                            onValueChange = onHourChange,
+                            onSelectedTap = { enterKeyboardMode(0) },
+                            modifier = Modifier.weight(1f)
+                        )
 
-                CircularWheelColumn(
-                    label = "분",
-                    range = 0..59,
-                    value = minute,
-                    onValueChange = onMinuteChange,
-                    modifier = Modifier.weight(1f)
+                        Text(
+                            text = ":",
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontSize = 30.sp,
+                                fontWeight = FontWeight.Light
+                            ),
+                            color = palette.muted,
+                            modifier = Modifier.padding(top = 24.dp)
+                        )
+
+                        CircularWheelColumn(
+                            label = "분",
+                            range = 0..59,
+                            value = minute,
+                            onValueChange = onMinuteChange,
+                            onSelectedTap = { enterKeyboardMode(1) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                GlassomButton(
+                    text = "시각 탭해 직접 입력",
+                    onClick = { enterKeyboardMode(0) },
+                    variant = GlassomButtonVariant.Ghost,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Keyboard,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 )
             }
+        } else {
+            val periodText = if (hour < 12) "오전" else "오후"
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Outlined.Keyboard,
+                            contentDescription = null,
+                            tint = palette.accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "알람 시각 입력 ($periodText)",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.ink
+                        )
+                    }
+                    GlassomButton(
+                        text = "완료",
+                        onClick = { commitAndCloseKeyboard() },
+                        variant = GlassomButtonVariant.Primary,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = "입력 완료",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    InlineNumericTimeBox(
+                        label = if (hour < 12) "시 (0~23 · 오전)" else "시 (0~23 · 오후)",
+                        value = hourField,
+                        maxValue = 23,
+                        focusRequester = hourFocus,
+                        imeAction = ImeAction.Next,
+                        onValueChange = { next ->
+                            if (next.text == hourField.text) {
+                                hourField = next
+                                return@InlineNumericTimeBox
+                            }
+                            val prevLen = hourField.text.length
+                            val sanitized = TimeInputParser.sanitizeDigits(next.text)
+                            val parsed = TimeInputParser.parseClamped(sanitized, 23)
+                            val display = if (parsed != null && sanitized.toIntOrNull() != parsed) {
+                                TimeInputParser.formatTwoDigits(parsed)
+                            } else {
+                                sanitized
+                            }
+                            hourField = next.copy(text = display, selection = TextRange(display.length))
+                            if (parsed != null) onHourChange(parsed)
+                            if (prevLen < 2 && display.length == 2) minuteFocus.requestFocus()
+                        },
+                        onImeAction = { minuteFocus.requestFocus() },
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    Text(
+                        text = ":",
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontSize = 32.sp,
+                            fontWeight = FontWeight.Light
+                        ),
+                        color = palette.muted,
+                        modifier = Modifier.padding(top = 22.dp, start = 10.dp, end = 10.dp)
+                    )
+
+                    InlineNumericTimeBox(
+                        label = "분 (0~59)",
+                        value = minuteField,
+                        maxValue = 59,
+                        focusRequester = minuteFocus,
+                        imeAction = ImeAction.Done,
+                        onValueChange = { next ->
+                            if (next.text == minuteField.text) {
+                                minuteField = next
+                                return@InlineNumericTimeBox
+                            }
+                            val sanitized = TimeInputParser.sanitizeDigits(next.text)
+                            val parsed = TimeInputParser.parseClamped(sanitized, 59)
+                            val display = if (parsed != null && sanitized.toIntOrNull() != parsed) {
+                                TimeInputParser.formatTwoDigits(parsed)
+                            } else {
+                                sanitized
+                            }
+                            minuteField = next.copy(text = display, selection = TextRange(display.length))
+                            if (parsed != null) onMinuteChange(parsed)
+                        },
+                        onImeAction = { commitAndCloseKeyboard() },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineNumericTimeBox(
+    label: String,
+    value: TextFieldValue,
+    maxValue: Int,
+    focusRequester: FocusRequester,
+    imeAction: ImeAction,
+    onValueChange: (TextFieldValue) -> Unit,
+    onImeAction: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalGlassomPalette.current
+    var isFocused by remember { mutableStateOf(false) }
+    val boxShape = RoundedCornerShape(GlassomTokens.RadiusDp.CONTROL.dp)
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (isFocused) palette.accent else palette.muted
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(60.dp)
+                .clip(boxShape)
+                .background(if (isFocused) palette.progress.copy(alpha = 0.16f) else palette.tonal),
+            contentAlignment = Alignment.Center
+        ) {
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.headlineMedium.copy(
+                    fontSize = 34.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                    textAlign = TextAlign.Center,
+                    color = palette.ink
+                ),
+                cursorBrush = SolidColor(palette.progress),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = imeAction
+                ),
+                keyboardActions = KeyboardActions(
+                    onNext = { onImeAction() },
+                    onDone = { onImeAction() }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester)
+                    .onFocusChanged { focusState ->
+                        val becameFocused = focusState.isFocused && !isFocused
+                        isFocused = focusState.isFocused
+                        if (becameFocused && value.text.isNotEmpty()) {
+                            onValueChange(value.copy(selection = TextRange(0, value.text.length)))
+                        } else if (!focusState.isFocused && value.text.isNotEmpty()) {
+                            val clamped = TimeInputParser.parseClamped(value.text, maxValue)
+                            val padded = if (clamped != null) TimeInputParser.formatTwoDigits(clamped) else value.text
+                            val collapsed = TextRange(padded.length)
+                            if (padded != value.text || value.selection != collapsed) {
+                                onValueChange(TextFieldValue(padded, collapsed))
+                            }
+                        }
+                    },
+                decorationBox = { innerTextField ->
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (value.text.isEmpty()) {
+                            Text(
+                                text = "00",
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontSize = 34.sp,
+                                    fontWeight = FontWeight.Light,
+                                    fontFeatureSettings = "tnum",
+                                    textAlign = TextAlign.Center
+                                ),
+                                color = palette.muted.copy(alpha = 0.55f)
+                            )
+                        }
+                        innerTextField()
+                    }
+                }
+            )
         }
     }
 }
@@ -204,8 +788,10 @@ private fun CircularWheelColumn(
     range: IntRange,
     value: Int,
     onValueChange: (Int) -> Unit,
+    onSelectedTap: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalGlassomPalette.current
     val items = remember(range) { range.toList() }
     val itemCount = items.size
     val totalSlots = remember(itemCount) { itemCount * 400 }
@@ -222,6 +808,7 @@ private fun CircularWheelColumn(
     val view = LocalView.current
     val currentValue by rememberUpdatedState(value)
     val currentOnValueChange by rememberUpdatedState(onValueChange)
+    val currentOnSelectedTap by rememberUpdatedState(onSelectedTap)
     var isProgrammaticScroll by remember { mutableStateOf(false) }
 
     val centeredSlot by remember {
@@ -239,7 +826,6 @@ private fun CircularWheelColumn(
         }
     }
 
-    // Report user scroll changes with crisp haptic tick
     LaunchedEffect(centeredSlot) {
         if (isProgrammaticScroll) return@LaunchedEffect
         val valueIndex = ((centeredSlot % itemCount) + itemCount) % itemCount
@@ -250,7 +836,6 @@ private fun CircularWheelColumn(
         }
     }
 
-    // Smoothly animate shortest circular distance when external preset or tap updates value
     LaunchedEffect(value) {
         val currentValIdx = ((centeredSlot % itemCount) + itemCount) % itemCount
         val targetValIdx = (value - range.first).coerceIn(0, itemCount - 1)
@@ -269,7 +854,6 @@ private fun CircularWheelColumn(
         }
     }
 
-    val accent = LocalLiquidAccent.current
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally
@@ -277,7 +861,7 @@ private fun CircularWheelColumn(
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            color = accent.textSecondary
+            color = palette.muted
         )
         Spacer(modifier = Modifier.height(8.dp))
 
@@ -308,7 +892,9 @@ private fun CircularWheelColumn(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
                             ) {
-                                if (itemValue != currentValue) {
+                                if (isSelected) {
+                                    currentOnSelectedTap()
+                                } else if (itemValue != currentValue) {
                                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                     currentOnValueChange(itemValue)
                                 }
@@ -330,17 +916,13 @@ private fun CircularWheelColumn(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = String.format(Locale.US, "%02d", itemValue),
+                            text = TimeInputParser.formatTwoDigits(itemValue),
                             style = MaterialTheme.typography.headlineMedium.copy(
                                 fontSize = if (isSelected) 34.sp else 28.sp,
                                 fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Light,
                                 fontFeatureSettings = "tnum"
                             ),
-                            color = if (isSelected) {
-                                accent.textPrimary
-                            } else {
-                                accent.textSecondary
-                            }
+                            color = if (isSelected) palette.ink else palette.muted
                         )
                     }
                 }

@@ -15,7 +15,8 @@ data class AlarmPermissionStatus(
     val overlayGranted: Boolean,
     val batteryOptimizationIgnored: Boolean,
     val installPackagesGranted: Boolean,
-    val isXiaomiHyperOs: Boolean
+    val isXiaomiHyperOs: Boolean,
+    val cameraGranted: Boolean = false
 ) {
     val coreAlarmGrantedCount: Int
         get() = listOf(
@@ -60,7 +61,8 @@ object AlarmPermissionHelper {
             overlayGranted = overlayOk,
             batteryOptimizationIgnored = batteryOk,
             installPackagesGranted = installOk,
-            isXiaomiHyperOs = isXiaomiDevice()
+            isXiaomiHyperOs = isXiaomiDevice(),
+            cameraGranted = FrontCameraWakeCapture.hasCameraPermission(context)
         )
     }
 

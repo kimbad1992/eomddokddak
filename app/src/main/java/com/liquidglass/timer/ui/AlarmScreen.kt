@@ -7,6 +7,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,31 +20,29 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Alarm
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Flag
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Snooze
-import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Snooze
+import androidx.compose.material.icons.outlined.Vibration
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,43 +50,37 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.liquidglass.timer.alarm.AlarmItem
 import com.liquidglass.timer.alarm.AlarmPermissionStatus
-import com.liquidglass.timer.alarm.AlarmPreviewConfig
 import com.liquidglass.timer.alarm.AlarmScheduleCalculator
-import com.liquidglass.timer.ui.components.AlarmEditorDialog
-import com.liquidglass.timer.ui.components.LiquidGlassButton
-import com.liquidglass.timer.ui.components.LiquidGlassSurface
-import com.liquidglass.timer.ui.theme.LiquidColors
-import com.liquidglass.timer.ui.theme.LocalLiquidAccent
+import dev.glassomui.GlassomBadge
+import dev.glassomui.GlassomBadgeTone
+import dev.glassomui.GlassomButton
+import dev.glassomui.GlassomButtonVariant
+import dev.glassomui.GlassomCard
+import dev.glassomui.GlassomIconButton
+import dev.glassomui.GlassomSwitch
+import dev.glassomui.LocalGlassomPalette
 import kotlinx.coroutines.delay
 
 @Composable
 fun AlarmScreen(
     alarms: List<AlarmItem>,
+    wakeLogCount: Int,
     permissionStatus: AlarmPermissionStatus,
     statusBanner: String?,
-    isPreviewing: Boolean,
-    onOpenSettingsDialog: () -> Unit,
+    onOpenSettingsSheet: () -> Unit,
+    onOpenWakeLogSheet: () -> Unit,
+    onOpenAlarmEditor: (AlarmItem, Boolean) -> Unit,
     onCreateDraft: () -> AlarmItem,
-    onSaveAlarm: (AlarmItem) -> Unit,
     onToggleAlarm: (Long, Boolean) -> Unit,
     onDeleteAlarm: (Long) -> Unit,
     onCancelSnooze: (Long) -> Unit,
     onTestRingAlarm: (AlarmItem) -> Unit,
-    onTogglePreview: (AlarmPreviewConfig) -> Unit,
-    onStopPreview: () -> Unit,
-    onStrengthSample: (Int) -> Unit,
-    onLiveTouchStart: (Int) -> Unit,
-    onLiveTouchEnd: () -> Unit,
-    onPlayCustomPreview: (List<Long>, Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = LocalLiquidAccent.current
+    val palette = LocalGlassomPalette.current
     val view = LocalView.current
-
-    var editingAlarm by remember { mutableStateOf<Pair<AlarmItem, Boolean>?>(null) }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    // Refresh relative countdown label ("7시간 12분 후 울림") once every 30s
     LaunchedEffect(Unit) {
         while (true) {
             delay(30_000L)
@@ -111,99 +105,75 @@ fun AlarmScreen(
 
     Column(
         modifier = modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Unified Alarm & Background Wake Permission Diagnostics Banner
+        // Permission Diagnostics Banner (GlassomCard + 44dp GlassomButton)
         AnimatedVisibility(visible = !permissionStatus.allCoreAlarmPermissionsGranted) {
-            LiquidGlassButton(
-                onClick = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    onOpenSettingsDialog()
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 10.dp),
-                cornerRadius = 20.dp,
-                accentColor = LiquidColors.AlarmAmber,
-                isActive = true,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+            GlassomCard(
+                compact = true,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Security,
-                            contentDescription = null,
-                            tint = LiquidColors.AlarmAmber,
-                            modifier = Modifier.size(18.dp)
+                    Icon(
+                        imageVector = Icons.Outlined.Security,
+                        contentDescription = null,
+                        tint = palette.warning,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "알람 권한 점검 (${permissionStatus.coreAlarmGrantedCount}/${permissionStatus.coreAlarmTotalCount})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column {
+                        if (missingPermissionHints.isNotBlank()) {
                             Text(
-                                text = "알람·백그라운드 권한 점검 (${permissionStatus.coreAlarmGrantedCount}/${permissionStatus.coreAlarmTotalCount})",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = accent.textPrimary,
+                                text = "$missingPermissionHints 필요",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.muted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (missingPermissionHints.isNotBlank()) {
-                                Text(
-                                    text = "$missingPermissionHints 필요",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                                    color = accent.textSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
                         }
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
+                    GlassomButton(
                         text = "점검",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = LiquidColors.AlarmAmber
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            onOpenSettingsSheet()
+                        },
+                        variant = GlassomButtonVariant.Default,
+                        modifier = Modifier.clip(CircleShape)
                     )
                 }
             }
         }
 
-        // Next Alarm Hero Card
+        // Next Alarm Summary Card + Wake Log Quick Entry
         NextAlarmSummaryCard(
             nextAlarm = nextScheduledPair?.first,
             nextTriggerMillis = nextScheduledPair?.second,
-            nowMillis = nowMillis
+            nowMillis = nowMillis,
+            wakeLogCount = wakeLogCount,
+            onOpenWakeLogSheet = {
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                onOpenWakeLogSheet()
+            }
         )
 
-        // Feedback Banner (e.g. "오전 7:30 · 7시간 20분 후 울림")
+        // Feedback Banner
         AnimatedVisibility(visible = statusBanner != null) {
             if (statusBanner != null) {
-                LiquidGlassSurface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 10.dp),
-                    cornerRadius = 16.dp,
-                    accentColor = accent.primary,
-                    isActive = true,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
-                ) {
-                    Text(
-                        text = statusBanner,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = accent.textPrimary
-                    )
-                }
+                GlassomBadge(text = statusBanner, tone = GlassomBadgeTone.Accent)
             }
         }
-
-        Spacer(modifier = Modifier.height(14.dp))
 
         // Alarm List
         if (alarms.isEmpty()) {
@@ -213,24 +183,25 @@ fun AlarmScreen(
                     .fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Icon(
-                        imageVector = Icons.Rounded.Alarm,
+                        imageVector = Icons.Outlined.Alarm,
                         contentDescription = null,
-                        tint = accent.textMuted,
-                        modifier = Modifier.size(46.dp)
+                        tint = palette.muted,
+                        modifier = Modifier.size(44.dp)
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
                     Text(
                         text = "등록된 알람이 없습니다",
                         style = MaterialTheme.typography.titleMedium,
-                        color = accent.textSecondary
+                        color = palette.ink
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "아래 버튼으로 소리·커스텀 진동 알람을 추가해 보세요",
+                        text = "아래 버튼으로 소리·진동·미션 알람을 추가해 보세요",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = accent.textMuted
+                        color = palette.muted
                     )
                 }
             }
@@ -240,14 +211,14 @@ fun AlarmScreen(
                     .weight(1f)
                     .fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(bottom = 12.dp)
+                contentPadding = PaddingValues(bottom = 8.dp)
             ) {
                 items(alarms, key = { it.id }) { alarm ->
                     AlarmListCard(
                         alarm = alarm,
                         onClick = {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            editingAlarm = alarm to false
+                            onOpenAlarmEditor(alarm, false)
                         },
                         onToggle = { enabled ->
                             view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
@@ -270,62 +241,25 @@ fun AlarmScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Add Alarm Primary CTA
-        LiquidGlassButton(
+        // Primary Add Alarm CTA (solid palette.progress, >= 44dp)
+        GlassomButton(
+            text = "새 알람 추가",
             onClick = {
                 view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                editingAlarm = onCreateDraft() to true
+                onOpenAlarmEditor(onCreateDraft(), true)
             },
+            variant = GlassomButtonVariant.Primary,
+            fullWidth = true,
             modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp),
-            cornerRadius = 28.dp,
-            accentColor = accent.primary,
-            isActive = true,
-            luminousFill = true,
-            showAmbientGlow = true
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
+                .height(54.dp)
+                .clip(CircleShape),
+            leadingIcon = {
                 Icon(
-                    imageVector = Icons.Rounded.Add,
+                    imageVector = Icons.Outlined.Add,
                     contentDescription = "알람 추가",
-                    tint = accent.onPrimary,
                     modifier = Modifier.size(22.dp)
                 )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "새 알람 추가",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = accent.onPrimary
-                )
             }
-        }
-    }
-
-    editingAlarm?.let { (alarm, isNew) ->
-        AlarmEditorDialog(
-            initialAlarm = alarm,
-            isNew = isNew,
-            isPreviewing = isPreviewing,
-            onTogglePreview = onTogglePreview,
-            onStopPreview = onStopPreview,
-            onStrengthSample = onStrengthSample,
-            onLiveTouchStart = onLiveTouchStart,
-            onLiveTouchEnd = onLiveTouchEnd,
-            onPlayCustomPreview = onPlayCustomPreview,
-            onSave = { saved ->
-                onSaveAlarm(saved)
-                editingAlarm = null
-            },
-            onDismiss = { editingAlarm = null }
         )
     }
 }
@@ -334,79 +268,79 @@ fun AlarmScreen(
 private fun NextAlarmSummaryCard(
     nextAlarm: AlarmItem?,
     nextTriggerMillis: Long?,
-    nowMillis: Long
+    nowMillis: Long,
+    wakeLogCount: Int,
+    onOpenWakeLogSheet: () -> Unit
 ) {
-    val accent = LocalLiquidAccent.current
+    val palette = LocalGlassomPalette.current
 
-    LiquidGlassSurface(
-        modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 24.dp,
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp)
+    GlassomCard(
+        compact = true,
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
     ) {
-        if (nextAlarm != null && nextTriggerMillis != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                if (nextAlarm != null && nextTriggerMillis != null) {
                     Text(
                         text = if (nextAlarm.isSnoozed) "다시 알림 예약됨" else "다음 알람",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = accent.primary
+                        style = MaterialTheme.typography.labelLarge,
+                        color = palette.accent
                     )
-                    Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = AlarmScheduleCalculator.formatRemainingUntil(nextTriggerMillis, nowMillis),
                         style = MaterialTheme.typography.headlineMedium.copy(
-                            fontSize = 21.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold
                         ),
-                        color = accent.textPrimary
+                        color = palette.ink
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
                     val targetClock = AlarmScheduleCalculator.formatClockFromEpoch(nextTriggerMillis)
                     val labelPart = if (nextAlarm.label.isNotBlank()) " · ${nextAlarm.label}" else ""
                     Text(
                         text = "$targetClock$labelPart",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = accent.textSecondary,
+                        color = palette.muted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                }
-
-                Icon(
-                    imageVector = Icons.Rounded.Alarm,
-                    contentDescription = null,
-                    tint = accent.primary,
-                    modifier = Modifier.size(32.dp)
-                )
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column {
+                } else {
                     Text(
                         text = "예약된 알람 없음",
                         style = MaterialTheme.typography.titleMedium,
-                        color = accent.textPrimary
+                        color = palette.ink
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = "알람을 켜면 정시에 잠금화면·하이퍼 아일랜드로 알려드려요",
                         style = MaterialTheme.typography.labelMedium,
-                        color = accent.textSecondary
+                        color = palette.muted
                     )
                 }
             }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            GlassomButton(
+                text = if (wakeLogCount > 0) "로그 ($wakeLogCount)" else "기상 로그",
+                onClick = onOpenWakeLogSheet,
+                variant = GlassomButtonVariant.Default,
+                modifier = Modifier.clip(CircleShape),
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.History,
+                        contentDescription = "알람 기상 로그",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            )
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AlarmListCard(
     alarm: AlarmItem,
@@ -416,243 +350,173 @@ private fun AlarmListCard(
     onCancelSnooze: () -> Unit,
     onTestRing: () -> Unit
 ) {
-    val accent = LocalLiquidAccent.current
-    val contentAlpha = if (alarm.enabled) 1f else 0.52f
+    val palette = LocalGlassomPalette.current
+    val contentAlpha = if (alarm.enabled) 1f else 0.55f
 
-    LiquidGlassSurface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            ),
-        cornerRadius = 24.dp,
-        accentColor = if (alarm.enabled) accent.primary else Color.Transparent,
-        isActive = alarm.enabled,
+    GlassomCard(
+        modifier = Modifier.clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = onClick
+        ),
+        compact = true,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(
-                            text = alarm.formattedPeriodKr,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = accent.textSecondary.copy(alpha = contentAlpha),
-                            modifier = Modifier.padding(bottom = 5.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = alarm.formattedTime12,
-                            style = MaterialTheme.typography.displayLarge.copy(
-                                fontSize = 36.sp,
-                                lineHeight = 40.sp,
-                                fontWeight = FontWeight.Light
-                            ),
-                            color = accent.textPrimary.copy(alpha = contentAlpha)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    val repeatText = AlarmScheduleCalculator.formatRepeatSummary(alarm.repeatDays)
-                    val subtitle = if (alarm.label.isNotBlank()) {
-                        "${alarm.label} · $repeatText"
-                    } else {
-                        repeatText
-                    }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.Bottom) {
                     Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = accent.textSecondary.copy(alpha = contentAlpha),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = alarm.formattedPeriodKr,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = palette.muted.copy(alpha = contentAlpha),
+                        modifier = Modifier.padding(bottom = 5.dp)
                     )
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    LiquidGlassButton(
-                        onClick = onTestRing,
-                        modifier = Modifier.size(34.dp),
-                        cornerRadius = 17.dp,
-                        accentColor = accent.primary,
-                        isActive = alarm.missionType.requiresMissionUi,
-                        contentPadding = PaddingValues(0.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = "알람/미션 체험",
-                            tint = accent.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
                     Spacer(modifier = Modifier.width(6.dp))
-                    Switch(
-                        checked = alarm.enabled,
-                        onCheckedChange = onToggle,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = accent.onPrimary,
-                            checkedTrackColor = accent.primary,
-                            uncheckedThumbColor = accent.textSecondary,
-                            uncheckedTrackColor = accent.cardGlassBottom,
-                            uncheckedBorderColor = accent.cardRimTint
-                        )
+                    Text(
+                        text = alarm.formattedTime12,
+                        style = MaterialTheme.typography.displayLarge.copy(
+                            fontSize = 36.sp,
+                            lineHeight = 40.sp,
+                            fontWeight = FontWeight.Light
+                        ),
+                        color = palette.ink.copy(alpha = contentAlpha)
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    LiquidGlassButton(
-                        onClick = onDelete,
-                        modifier = Modifier.size(34.dp),
-                        cornerRadius = 17.dp,
-                        contentPadding = PaddingValues(0.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "알람 삭제",
-                            tint = accent.textMuted,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
                 }
+
+                val repeatText = AlarmScheduleCalculator.formatRepeatSummary(alarm.repeatDays)
+                val subtitle = if (alarm.label.isNotBlank()) "${alarm.label} · $repeatText" else repeatText
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.muted.copy(alpha = contentAlpha),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Mission & Deadline Badges
-            if (alarm.missionType.requiresMissionUi) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    LiquidGlassSurface(
-                        cornerRadius = 50.dp,
-                        accentColor = accent.primary,
-                        isActive = alarm.enabled,
-                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 3.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.Flag,
-                                contentDescription = null,
-                                tint = accent.primary.copy(alpha = contentAlpha),
-                                modifier = Modifier.size(12.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = alarm.missionSummary,
-                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                                color = accent.textPrimary.copy(alpha = contentAlpha)
-                            )
-                        }
-                    }
-
-                    if (alarm.deadlineEnabled) {
-                        LiquidGlassSurface(
-                            cornerRadius = 50.dp,
-                            accentColor = LiquidColors.AlarmCoral,
-                            isActive = alarm.enabled,
-                            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 3.dp)
-                        ) {
-                            Text(
-                                text = "데드라인 ${alarm.formattedDeadlineClock}",
-                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                                color = accent.textPrimary.copy(alpha = contentAlpha)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Alert Mode Chips + Active Snooze Chip
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                GlassomIconButton(
+                    contentDescription = "알람/미션 체험",
+                    onClick = onTestRing,
+                    glassSurface = true
                 ) {
-                    if (alarm.soundEnabled) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-                                contentDescription = null,
-                                tint = accent.primary.copy(alpha = contentAlpha),
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(3.dp))
-                            val soundText = alarm.soundClipLabel?.let { clip ->
-                                "${alarm.soundTitle} ($clip)"
-                            } ?: alarm.soundTitle
-                            Text(
-                                text = soundText,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = accent.textSecondary.copy(alpha = contentAlpha),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                    Icon(
+                        imageVector = Icons.Outlined.PlayArrow,
+                        contentDescription = "알람/미션 체험",
+                        tint = palette.accent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
 
-                    if (alarm.vibrationEnabled) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.Vibration,
-                                contentDescription = null,
-                                tint = accent.primary.copy(alpha = contentAlpha),
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text(
-                                text = "${alarm.vibrationPattern.displayName} ${alarm.vibrationIntensity}%",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = accent.textSecondary.copy(alpha = contentAlpha)
-                            )
-                        }
-                    }
+                GlassomSwitch(
+                    checked = alarm.enabled,
+                    onCheckedChange = onToggle
+                )
 
-                    if (!alarm.soundEnabled && !alarm.vibrationEnabled) {
+                GlassomIconButton(
+                    contentDescription = "알람 삭제",
+                    onClick = onDelete,
+                    glassSurface = true
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = "알람 삭제",
+                        tint = palette.muted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
+        if (alarm.missionType.requiresMissionUi) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                GlassomBadge(text = alarm.missionSummary, tone = GlassomBadgeTone.Accent)
+                if (alarm.deadlineEnabled) {
+                    GlassomBadge(text = "데드라인 ${alarm.formattedDeadlineClock}", tone = GlassomBadgeTone.Danger)
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                if (alarm.soundEnabled) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.VolumeUp,
+                            contentDescription = null,
+                            tint = palette.accent.copy(alpha = contentAlpha),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        val soundText = alarm.soundClipLabel?.let { "${alarm.soundTitle} ($it)" } ?: alarm.soundTitle
                         Text(
-                            text = "무음 화면 알림",
+                            text = soundText,
                             style = MaterialTheme.typography.labelMedium,
-                            color = accent.textMuted
+                            color = palette.muted.copy(alpha = contentAlpha),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                val snoozeUntil = alarm.snoozeUntilEpochMillis
-                if (snoozeUntil != null && snoozeUntil > System.currentTimeMillis()) {
-                    LiquidGlassButton(
-                        onClick = onCancelSnooze,
-                        cornerRadius = 50.dp,
-                        accentColor = LiquidColors.AlarmAmber,
-                        isActive = true,
-                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.Snooze,
-                                contentDescription = "스누즈 해제",
-                                tint = LiquidColors.AlarmAmber,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "${AlarmScheduleCalculator.formatClockFromEpoch(snoozeUntil)} 해제",
-                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                                color = accent.textPrimary
-                            )
-                        }
+                if (alarm.vibrationEnabled) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Outlined.Vibration,
+                            contentDescription = null,
+                            tint = palette.accent.copy(alpha = contentAlpha),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "${alarm.vibrationPattern.displayName} ${alarm.vibrationIntensity}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.muted.copy(alpha = contentAlpha)
+                        )
                     }
                 }
+
+                if (!alarm.soundEnabled && !alarm.vibrationEnabled) {
+                    Text(
+                        text = "무음 화면 알림",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.muted
+                    )
+                }
+            }
+
+            val snoozeUntil = alarm.snoozeUntilEpochMillis
+            if (snoozeUntil != null && snoozeUntil > System.currentTimeMillis()) {
+                GlassomButton(
+                    text = "${AlarmScheduleCalculator.formatClockFromEpoch(snoozeUntil)} 해제",
+                    onClick = onCancelSnooze,
+                    variant = GlassomButtonVariant.Default,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Snooze,
+                            contentDescription = "스누즈 해제",
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                )
             }
         }
     }

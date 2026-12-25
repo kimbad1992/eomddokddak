@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.io.File
 
 /**
  * Process-wide singleton holding all scheduled alarms and the currently ringing
@@ -18,16 +19,65 @@ object AlarmRepository {
     private val _activeRinging = MutableStateFlow<ActiveRingingAlarm?>(null)
     val activeRinging: StateFlow<ActiveRingingAlarm?> = _activeRinging.asStateFlow()
 
+    private val _logs = MutableStateFlow<List<AlarmLogEntry>>(emptyList())
+    val logs: StateFlow<List<AlarmLogEntry>> = _logs.asStateFlow()
+
     @Volatile
     private var store: AlarmStore? = null
 
+    @Volatile
+    private var logStore: AlarmLogStore? = null
+
     fun initialize(context: Context) {
-        if (store != null) return
+        if (store != null && logStore != null) return
         synchronized(this) {
-            if (store != null) return
-            val created = AlarmStore(context)
-            store = created
-            _alarms.value = created.loadAll().sortedWith(compareBy({ it.hour }, { it.minute }, { it.id }))
+            if (store == null) {
+                val created = AlarmStore(context)
+                store = created
+                _alarms.value = created.loadAll().sortedWith(compareBy({ it.hour }, { it.minute }, { it.id }))
+            }
+            if (logStore == null) {
+                val createdLogs = AlarmLogStore(context)
+                logStore = createdLogs
+                _logs.value = createdLogs.loadAll()
+            }
+        }
+    }
+
+    fun nextLogId(context: Context): Long {
+        initialize(context)
+        return logStore?.nextLogId() ?: System.currentTimeMillis()
+    }
+
+    fun photoFileForLog(context: Context, logId: Long): File {
+        initialize(context)
+        return logStore?.photoFileFor(logId) ?: File(context.applicationContext.filesDir, "wake_${logId}.jpg")
+    }
+
+    fun addLog(entry: AlarmLogEntry) {
+        _logs.update { current ->
+            val next = (listOf(entry) + current.filterNot { it.id == entry.id })
+                .sortedByDescending { it.dismissedTimeMillis }
+            logStore?.saveAll(next)
+            next
+        }
+    }
+
+    fun deleteLog(logId: Long) {
+        _logs.update { current ->
+            val removed = current.firstOrNull { it.id == logId }
+            logStore?.deletePhotoIfPresent(removed?.photoPath)
+            val filtered = current.filterNot { it.id == logId }
+            logStore?.saveAll(filtered)
+            filtered
+        }
+    }
+
+    fun clearAllLogs() {
+        _logs.update { current ->
+            current.forEach { logStore?.deletePhotoIfPresent(it.photoPath) }
+            logStore?.saveAll(emptyList())
+            emptyList()
         }
     }
 
@@ -64,7 +114,8 @@ object AlarmRepository {
                         enabled = enabled,
                         snoozeUntilEpochMillis = if (!enabled) null else item.snoozeUntilEpochMillis,
                         snoozeUsedCount = if (!enabled) 0 else item.snoozeUsedCount,
-                        activeDeadlineEpochMillis = if (!enabled) null else item.activeDeadlineEpochMillis
+                        activeDeadlineEpochMillis = if (!enabled) null else item.activeDeadlineEpochMillis,
+                        firstTriggeredEpochMillis = if (!enabled) null else item.firstTriggeredEpochMillis
                     )
                     result = next
                     next
@@ -82,7 +133,9 @@ object AlarmRepository {
         alarmId: Long,
         snoozeUntilEpochMillis: Long?,
         snoozeUsedCount: Int,
-        activeDeadlineEpochMillis: Long?
+        activeDeadlineEpochMillis: Long?,
+        firstTriggeredEpochMillis: Long? = null,
+        preserveFirstTriggered: Boolean = false
     ): AlarmItem? {
         var result: AlarmItem? = null
         _alarms.update { current ->
@@ -91,7 +144,12 @@ object AlarmRepository {
                     val next = item.copy(
                         snoozeUntilEpochMillis = snoozeUntilEpochMillis,
                         snoozeUsedCount = snoozeUsedCount,
-                        activeDeadlineEpochMillis = activeDeadlineEpochMillis
+                        activeDeadlineEpochMillis = activeDeadlineEpochMillis,
+                        firstTriggeredEpochMillis = if (preserveFirstTriggered) {
+                            item.firstTriggeredEpochMillis
+                        } else {
+                            firstTriggeredEpochMillis
+                        }
                     )
                     result = next
                     next

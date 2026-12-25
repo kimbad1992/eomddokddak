@@ -1,5 +1,6 @@
 package com.liquidglass.timer.model
 
+import dev.glassomui.GlassomTokens
 import java.util.Locale
 import kotlin.math.ceil
 
@@ -33,6 +34,8 @@ enum class LiquidThemePalette(
     val isMinimal: Boolean = false,
     val isLight: Boolean = false
 ) {
+    CRYSTAL_LIGHT("crystal_light", "크리스탈", "#006CD7", isMinimal = false, isLight = true),
+    CRYSTAL_DARK("crystal_dark", "다크 글래스", "#5CDEFF", isMinimal = false, isLight = false),
     AURORA_CYAN("aurora_cyan", "오로라", "#38F9D7"),
     HYPER_SUNSET("hyper_sunset", "선셋", "#FF7A59"),
     EMERALD_MINT("emerald_mint", "에메랄드", "#34F5A6"),
@@ -43,7 +46,7 @@ enum class LiquidThemePalette(
 
     companion object {
         fun fromId(id: String?): LiquidThemePalette {
-            return entries.firstOrNull { it.id == id } ?: AURORA_CYAN
+            return entries.firstOrNull { it.id == id } ?: CRYSTAL_LIGHT
         }
     }
 }
@@ -58,7 +61,8 @@ data class TimerUiState(
     val vibrationIntensity: Int = 80, // 10..100 (%)
     val vibrationPattern: VibrationPattern = VibrationPattern.RHYTHM,
     val customVibrationTimings: List<Long> = DEFAULT_CUSTOM_TIMINGS,
-    val themePalette: LiquidThemePalette = LiquidThemePalette.AURORA_CYAN,
+    val themePalette: LiquidThemePalette = LiquidThemePalette.CRYSTAL_LIGHT,
+    val glassOpacity: Int = GlassomTokens.Optics.APP_OPACITY, // 0..100 (%) — GlassomUI 3.4.0 app default 22%
     val rearDisplayEnabled: Boolean = true,
     val isTestingVibration: Boolean = false,
     val expectedEndTimeMillis: Long? = null

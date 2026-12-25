@@ -72,9 +72,21 @@ class AlarmForegroundService : Service() {
             ACTION_MISSION_ACTIVITY -> {
                 handleMissionQuietPing()
             }
+            ACTION_SILENCE_FOR_CAPTURE -> {
+                soundController.stop()
+                alertController.stopAll()
+            }
             ACTION_DISMISS -> {
                 val alarmId = intent.getLongExtra(AlarmScheduler.EXTRA_ALARM_ID, activeAlarmId)
-                dismissAlarm(alarmId)
+                val photoPath = intent.getStringExtra(EXTRA_PHOTO_PATH)
+                val viaEmergency = intent.getBooleanExtra(EXTRA_EMERGENCY_DISMISS, false)
+                val providedLogId = intent.getLongExtra(EXTRA_LOG_ID, -1L)
+                dismissAlarm(
+                    alarmId = alarmId,
+                    photoPath = photoPath,
+                    dismissedViaEmergency = viaEmergency,
+                    providedLogId = providedLogId
+                )
             }
             ACTION_SNOOZE -> {
                 val alarmId = intent.getLongExtra(AlarmScheduler.EXTRA_ALARM_ID, activeAlarmId)
@@ -114,11 +126,17 @@ class AlarmForegroundService : Service() {
                 isSnooze && loaded.activeDeadlineEpochMillis != null -> loaded.activeDeadlineEpochMillis
                 else -> now + (loaded.deadlineOffsetMinutes * 60_000L)
             }
+            val firstTriggered = if (isSnooze) {
+                loaded.firstTriggeredEpochMillis ?: now
+            } else {
+                now
+            }
             val updated = AlarmRepository.updateRuntimeState(
                 alarmId = alarmId,
                 snoozeUntilEpochMillis = null,
                 snoozeUsedCount = if (isSnooze) loaded.snoozeUsedCount else 0,
-                activeDeadlineEpochMillis = deadlineEpoch
+                activeDeadlineEpochMillis = deadlineEpoch,
+                firstTriggeredEpochMillis = firstTriggered
             ) ?: loaded
 
             if (updated.isRepeating && updated.enabled && !isSnooze) {
@@ -133,9 +151,11 @@ class AlarmForegroundService : Service() {
                 now >= effectiveAlarm.activeDeadlineEpochMillis - 3_000L
             )
 
+        val episodeStart = if (isTest) now else (effectiveAlarm.firstTriggeredEpochMillis ?: now)
         val activeRinging = ActiveRingingAlarm(
             alarm = effectiveAlarm,
             triggeredAtMillis = now,
+            episodeFirstTriggeredMillis = episodeStart,
             isFromSnooze = isSnooze,
             isDeadlineReached = deadlineReached,
             isTestSimulation = isTest,
@@ -225,32 +245,69 @@ class AlarmForegroundService : Service() {
         }
     }
 
-    private fun dismissAlarm(alarmId: Long) {
+    private fun dismissAlarm(
+        alarmId: Long,
+        photoPath: String? = null,
+        dismissedViaEmergency: Boolean = false,
+        providedLogId: Long = -1L
+    ) {
         autoSilenceJob?.cancel()
         missionQuietJob?.cancel()
         soundController.stop()
         alertController.stopAll()
         releaseWakeLock()
 
-        val wasTest = activeIsTest
-        if (!wasTest) {
-            val alarm = AlarmRepository.getById(alarmId)
-            if (alarm != null) {
-                notificationManager.cancel(snoozeNotificationId(alarm.id))
-                AlarmScheduler.cancelSnooze(this, alarm.id)
-                if (!alarm.isRepeating) {
-                    AlarmRepository.setEnabled(alarm.id, false)
-                    AlarmScheduler.cancelAllForAlarm(this, alarm.id)
-                } else {
-                    val reset = AlarmRepository.updateRuntimeState(
-                        alarmId = alarm.id,
-                        snoozeUntilEpochMillis = null,
-                        snoozeUsedCount = 0,
-                        activeDeadlineEpochMillis = null
-                    ) ?: alarm
-                    if (reset.enabled) {
-                        AlarmScheduler.schedulePrimary(this, reset)
-                    }
+        val activeSnapshot = AlarmRepository.activeRinging.value
+        val wasTest = activeIsTest || (activeSnapshot?.isTestSimulation == true)
+        val alarm = AlarmRepository.getById(alarmId) ?: activeSnapshot?.alarm
+
+        // Record Alarm Wake-Up Log (exact wake clock, snooze count, delay, mission, front-camera photo)
+        if (alarm != null) {
+            val now = System.currentTimeMillis()
+            val scheduledMs = activeSnapshot?.episodeFirstTriggeredMillis
+                ?: alarm.firstTriggeredEpochMillis
+                ?: activeSnapshot?.triggeredAtMillis
+                ?: now
+            val snoozeCount = if (wasTest) {
+                activeSnapshot?.alarm?.snoozeUsedCount ?: 0
+            } else {
+                alarm.snoozeUsedCount
+            }
+            val delaySec = AlarmLogCalculator.computeDelaySeconds(scheduledMs, now)
+            val logId = if (providedLogId > 0L) providedLogId else AlarmRepository.nextLogId(this)
+            AlarmRepository.addLog(
+                AlarmLogEntry(
+                    id = logId,
+                    alarmId = alarm.id,
+                    alarmLabel = alarm.label.ifBlank { "${alarm.formattedPeriodKr} ${alarm.formattedTime12} 알람" },
+                    scheduledTimeMillis = scheduledMs,
+                    dismissedTimeMillis = now,
+                    snoozeCount = snoozeCount,
+                    delaySeconds = delaySec,
+                    missionType = alarm.missionType,
+                    dismissedViaEmergency = dismissedViaEmergency,
+                    isTestSimulation = wasTest,
+                    photoPath = photoPath?.takeIf { it.isNotBlank() }
+                )
+            )
+        }
+
+        if (!wasTest && alarm != null) {
+            notificationManager.cancel(snoozeNotificationId(alarm.id))
+            AlarmScheduler.cancelSnooze(this, alarm.id)
+            if (!alarm.isRepeating) {
+                AlarmRepository.setEnabled(alarm.id, false)
+                AlarmScheduler.cancelAllForAlarm(this, alarm.id)
+            } else {
+                val reset = AlarmRepository.updateRuntimeState(
+                    alarmId = alarm.id,
+                    snoozeUntilEpochMillis = null,
+                    snoozeUsedCount = 0,
+                    activeDeadlineEpochMillis = null,
+                    firstTriggeredEpochMillis = null
+                ) ?: alarm
+                if (reset.enabled) {
+                    AlarmScheduler.schedulePrimary(this, reset)
                 }
             }
         }
@@ -299,7 +356,8 @@ class AlarmForegroundService : Service() {
             alarmId = alarm.id,
             snoozeUntilEpochMillis = snoozeTriggerMillis,
             snoozeUsedCount = nextSnoozeUsed,
-            activeDeadlineEpochMillis = alarm.activeDeadlineEpochMillis
+            activeDeadlineEpochMillis = alarm.activeDeadlineEpochMillis,
+            preserveFirstTriggered = true
         ) ?: alarm
 
         AlarmScheduler.scheduleSnooze(
@@ -520,9 +578,14 @@ class AlarmForegroundService : Service() {
     companion object {
         const val ACTION_TRIGGER_ALARM = "com.liquidglass.timer.alarm.ACTION_TRIGGER"
         const val ACTION_MISSION_ACTIVITY = "com.liquidglass.timer.alarm.ACTION_MISSION_ACTIVITY"
+        const val ACTION_SILENCE_FOR_CAPTURE = "com.liquidglass.timer.alarm.ACTION_SILENCE_FOR_CAPTURE"
         const val ACTION_DISMISS = "com.liquidglass.timer.alarm.ACTION_DISMISS"
         const val ACTION_SNOOZE = "com.liquidglass.timer.alarm.ACTION_SNOOZE"
         const val ACTION_CANCEL_SNOOZE = "com.liquidglass.timer.alarm.ACTION_CANCEL_SNOOZE"
+
+        const val EXTRA_PHOTO_PATH = "extra_wake_photo_path"
+        const val EXTRA_EMERGENCY_DISMISS = "extra_emergency_dismiss"
+        const val EXTRA_LOG_ID = "extra_wake_log_id"
 
         private const val CHANNEL_ALARM_RINGING_ID = "alarm_ringing_channel"
         private const val CHANNEL_ALARM_SNOOZE_ID = "alarm_snooze_channel"
@@ -542,11 +605,17 @@ class AlarmForegroundService : Service() {
         fun sendAction(
             context: Context,
             action: String,
-            alarmId: Long
+            alarmId: Long,
+            photoPath: String? = null,
+            dismissedViaEmergency: Boolean = false,
+            logId: Long = -1L
         ) {
             val intent = Intent(context, AlarmForegroundService::class.java).apply {
                 this.action = action
                 putExtra(AlarmScheduler.EXTRA_ALARM_ID, alarmId)
+                if (!photoPath.isNullOrBlank()) putExtra(EXTRA_PHOTO_PATH, photoPath)
+                if (dismissedViaEmergency) putExtra(EXTRA_EMERGENCY_DISMISS, true)
+                if (logId > 0L) putExtra(EXTRA_LOG_ID, logId)
             }
             if (action == ACTION_TRIGGER_ALARM) {
                 ContextCompat.startForegroundService(context, intent)

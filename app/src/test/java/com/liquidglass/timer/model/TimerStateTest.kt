@@ -71,11 +71,12 @@ class TimerStateTest {
     }
 
     @Test
-    fun themePalette_fromIdFallsBackToAuroraCyan() {
+    fun themePalette_fromIdFallsBackToCrystalLight() {
+        assertEquals(LiquidThemePalette.CRYSTAL_DARK, LiquidThemePalette.fromId("crystal_dark"))
         assertEquals(LiquidThemePalette.HYPER_SUNSET, LiquidThemePalette.fromId("hyper_sunset"))
         assertEquals(LiquidThemePalette.SAKURA_ROSE, LiquidThemePalette.fromId("sakura_rose"))
-        assertEquals(LiquidThemePalette.AURORA_CYAN, LiquidThemePalette.fromId("unknown"))
-        assertEquals(LiquidThemePalette.AURORA_CYAN, LiquidThemePalette.fromId(null))
+        assertEquals(LiquidThemePalette.CRYSTAL_LIGHT, LiquidThemePalette.fromId("unknown"))
+        assertEquals(LiquidThemePalette.CRYSTAL_LIGHT, LiquidThemePalette.fromId(null))
     }
 
     @Test
