@@ -7,7 +7,7 @@ import org.junit.Test
 class AlarmCodecGroupTest {
 
     @Test
-    fun groupedAlarmRoundTripsThroughCodecV8() {
+    fun groupedAlarmRoundTripsThroughCodecV9() {
         val alarm = AlarmItem(
             id = 101L,
             hour = 7,
@@ -31,7 +31,29 @@ class AlarmCodecGroupTest {
         assertEquals(1_800_000_000_000L, decoded[0].scheduledTriggerEpochMillis)
         assertEquals(true, decoded[0].deleteAfterRing)
         assertEquals("약 먹기\n여권|충전기\\챙기기", decoded[0].memo)
-        assertTrue(encoded.startsWith("v8|"))
+        assertTrue(encoded.startsWith("v9|"))
+    }
+
+    @Test
+    fun legacyMissionOffsetsMigrateOnceToFixedLocalTime() {
+        val original = AlarmItem(
+            id = 91, hour = 23, minute = 50, missionType = AlarmMissionType.MATH,
+            deadlineMinuteOfDay = 10, activeDeadlineEpochMillis = 1_800_000_000_000L,
+            soundVolumePercent = 135, groupName = "야간", groupId = 2, memo = "약 챙기기"
+        )
+        val fields = AlarmCodec.encode(listOf(original)).split('|').toMutableList()
+        fields[0] = "v8"
+        fields[19] = "20"
+        val v8 = AlarmCodec.decode(fields.joinToString("|")).single()
+        assertEquals(original, v8)
+        assertEquals("다음 날 오전 12:10", v8.formattedDeadlineClock)
+        assertEquals(v8, AlarmCodec.decode(AlarmCodec.encode(listOf(v8))).single())
+        fields[0] = "v2"
+        assertEquals(10, AlarmCodec.decode(fields.take(26).joinToString("|")).single().deadlineMinuteOfDay)
+        fields[18] = "0"
+        val off = AlarmCodec.decode(fields.joinToString("|")).single()
+        assertEquals(null, off.deadlineMinuteOfDay)
+        assertEquals(null, off.activeDeadlineEpochMillis)
     }
 
     @Test

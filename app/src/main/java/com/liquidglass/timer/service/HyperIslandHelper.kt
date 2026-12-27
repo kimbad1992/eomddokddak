@@ -274,7 +274,7 @@ object HyperIslandHelper {
     ): Notification {
         val snoozeClock = AlarmScheduleCalculator.formatClockFromEpoch(snoozeAtMillis)
         val title = alarm.label.ifBlank { "엄똑딱 알람" }
-        val contentText = "$snoozeClock 다시 울림 (스누즈)"
+        val contentText = "$snoozeClock 다시 울림 (${alarm.pendingLabel})"
         val accentInt = Color.parseColor(palette.accentHex)
 
         val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
@@ -292,7 +292,7 @@ object HyperIslandHelper {
                 .setWhen(snoozeAtMillis)
                 .setUsesChronometer(true)
                 .setChronometerCountDown(true)
-                .setShortCriticalText("스누즈")
+                .setShortCriticalText(alarm.pendingLabel)
                 .setStyle(Notification.ProgressStyle().setProgress(50))
                 .addAction(
                     Notification.Action.Builder(
@@ -337,7 +337,7 @@ object HyperIslandHelper {
         return attachAlarmFocusExtras(
             context = context,
             notification = notification,
-            title = "$title · 스누즈",
+            title = "$title · ${alarm.pendingLabel}",
             subtitle = contentText,
             rightLabel = snoozeClock,
             highlightHex = palette.accentHex,

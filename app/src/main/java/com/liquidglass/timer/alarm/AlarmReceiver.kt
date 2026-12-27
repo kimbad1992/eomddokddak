@@ -10,9 +10,7 @@ import com.liquidglass.timer.service.WearableNotificationBridge
  * Direct-Boot-aware BroadcastReceiver handling:
  * 1) Exact alarm triggers from AlarmManager (with handoff WakeLock + emergency notification fallback)
  * 2) Background-safe dismiss/snooze/cancel-snooze actions from notification shade & paired wearables
- * 3) Deadline/mission guard: tapping "알람 끄기" on a paired wearable while a mission is required
- *    never bypasses the mission — instead it immediately pushes a follow-up wearable alert guiding
- *    the user to complete the mission on their phone.
+ * 3) A mission alarm's wearable action directs the user back to the phone.
  */
 class AlarmReceiver : BroadcastReceiver() {
 
@@ -22,15 +20,14 @@ class AlarmReceiver : BroadcastReceiver() {
             ACTION_ALARM_FIRED -> {
                 val alarmId = intent.getLongExtra(AlarmScheduler.EXTRA_ALARM_ID, -1L)
                 if (alarmId == -1L) return
-                val isSnooze = intent.getBooleanExtra(AlarmScheduler.EXTRA_IS_SNOOZE, false)
-                val isDeadline = intent.getBooleanExtra(AlarmScheduler.EXTRA_IS_DEADLINE, false)
-
+                val kind = intent.getStringExtra(AlarmScheduler.EXTRA_TRIGGER_KIND) ?: return
+                val expectedAt = intent.getLongExtra(AlarmScheduler.EXTRA_EXPECTED_AT, -1L)
                 AlarmWakeLockHolder.acquireHandoff(appContext)
                 val serviceIntent = Intent(appContext, AlarmForegroundService::class.java).apply {
                     action = AlarmForegroundService.ACTION_TRIGGER_ALARM
                     putExtra(AlarmScheduler.EXTRA_ALARM_ID, alarmId)
-                    putExtra(AlarmScheduler.EXTRA_IS_SNOOZE, isSnooze)
-                    putExtra(AlarmScheduler.EXTRA_IS_DEADLINE, isDeadline)
+                    putExtra(AlarmScheduler.EXTRA_TRIGGER_KIND, kind)
+                    putExtra(AlarmScheduler.EXTRA_EXPECTED_AT, expectedAt)
                 }
                 try {
                     ContextCompat.startForegroundService(appContext, serviceIntent)

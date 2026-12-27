@@ -8,23 +8,16 @@ import com.liquidglass.timer.model.decodeTimings
 import com.liquidglass.timer.model.encodeTimings
 
 /**
- * Pure-Kotlin line-delimited serializer for AlarmItem lists (backwards-compatible
- * with v1..v7 lines and extended to v8 with per-alarm sound volume & loudness boost).
+ * Pure-Kotlin line-delimited serializer for AlarmItem lists, compatible with v1 through v8.
+ * Version 9 stores a fixed minute of day in the former offset slot.
  */
 object AlarmCodec {
-    private const val VERSION_V1 = "v1"
-    private const val VERSION_V2 = "v2"
-    private const val VERSION_V3 = "v3"
-    private const val VERSION_V4 = "v4"
-    private const val VERSION_V5 = "v5"
-    private const val VERSION_V6 = "v6"
-    private const val VERSION_V7 = "v7"
-    private const val VERSION_V8 = "v8"
+    private const val CURRENT_VERSION = 9
 
     fun encode(alarms: List<AlarmItem>): String {
         return alarms.joinToString("\n") { alarm ->
             listOf(
-                VERSION_V8,
+                "v$CURRENT_VERSION",
                 alarm.id.toString(),
                 alarm.hour.toString(),
                 alarm.minute.toString(),
@@ -44,7 +37,7 @@ object AlarmCodec {
                 alarm.maxSnoozeCount.toString(),
                 alarm.snoozeUsedCount.toString(),
                 if (alarm.deadlineEnabled) "1" else "0",
-                alarm.deadlineOffsetMinutes.toString(),
+                alarm.deadlineMinuteOfDay?.toString().orEmpty(),
                 alarm.activeDeadlineEpochMillis?.toString().orEmpty(),
                 alarm.missionType.id,
                 alarm.missionTargetCount.toString(),
@@ -81,16 +74,8 @@ object AlarmCodec {
     private fun parseLine(line: String): AlarmItem? {
         val parts = line.split('|')
         if (parts.size < 16) return null
-        val version = parts[0]
-        if (version != VERSION_V1 &&
-            version != VERSION_V2 &&
-            version != VERSION_V3 &&
-            version != VERSION_V4 &&
-            version != VERSION_V5 &&
-            version != VERSION_V6 &&
-            version != VERSION_V7 &&
-            version != VERSION_V8
-        ) return null
+        val version = parts[0].takeIf { it.startsWith('v') }?.drop(1)?.toIntOrNull() ?: return null
+        if (version !in 1..CURRENT_VERSION) return null
 
         val id = parts[1].toLongOrNull() ?: return null
         val hour = parts[2].toIntOrNull()?.coerceIn(0, 23) ?: return null
@@ -112,37 +97,43 @@ object AlarmCodec {
         val snoozeMinutes = parts[14].toIntOrNull()?.coerceIn(0, 30) ?: 5
         val snoozeUntil = parts[15].toLongOrNull()
 
-        val hasV2 = version != VERSION_V1 && parts.size >= 26
+        val hasV2 = version >= 2 && parts.size >= 26
         val maxSnoozeCount = if (hasV2) (parts[16].toIntOrNull()?.coerceIn(0, 10) ?: 3) else 3
         val snoozeUsedCount = if (hasV2) (parts[17].toIntOrNull()?.coerceAtLeast(0) ?: 0) else 0
-        val deadlineEnabled = if (hasV2) parts[18] == "1" else false
-        val deadlineOffsetMinutes = if (hasV2) (parts[19].toIntOrNull()?.coerceIn(5, 120) ?: 15) else 15
-        val activeDeadlineEpoch = if (hasV2) parts[20].toLongOrNull() else null
         val missionType = if (hasV2) AlarmMissionType.fromId(parts[21]) else AlarmMissionType.SLIDE
+        val deadline = when {
+            !hasV2 || parts[18] != "1" || !missionType.requiresMissionUi -> null
+            version >= 9 -> parts[19].toIntOrNull()?.takeIf { it in 0..1439 }
+            else -> {
+                val offset = parts[19].toIntOrNull()?.coerceIn(5, 120) ?: AlarmItem.DEFAULT_DEADLINE_DELAY_MINUTES
+                (hour * 60 + minute + offset) % 1440
+            }
+        }
+        val activeDeadlineEpoch = if (deadline != null) parts[20].toLongOrNull() else null
         val missionTargetCount = if (hasV2) (parts[22].toIntOrNull()?.coerceIn(5, 200) ?: 20) else 20
         val missionDifficulty = if (hasV2) MissionDifficulty.fromLevel(parts[23].toIntOrNull() ?: 2) else MissionDifficulty.MEDIUM
         val nfcTagUid = if (hasV2) unescape(parts[24]).ifBlank { null } else null
         val nfcTagName = if (hasV2) unescape(parts[25]) else ""
 
-        val hasV3 = (version == VERSION_V3 || version == VERSION_V4 || version == VERSION_V5 || version == VERSION_V6 || version == VERSION_V7 || version == VERSION_V8) && parts.size >= 28
+        val hasV3 = version >= 3 && parts.size >= 28
         val soundStartMs = if (hasV3) (parts[26].toLongOrNull()?.coerceAtLeast(0L) ?: 0L) else 0L
         val soundEndMs = if (hasV3) (parts[27].toLongOrNull()?.coerceAtLeast(0L) ?: 0L) else 0L
 
-        val hasV4 = (version == VERSION_V4 || version == VERSION_V5 || version == VERSION_V6 || version == VERSION_V7 || version == VERSION_V8) && parts.size >= 29
+        val hasV4 = version >= 4 && parts.size >= 29
         val firstTriggeredEpoch = if (hasV4) parts[28].toLongOrNull() else null
 
-        val hasV5 = (version == VERSION_V5 || version == VERSION_V6 || version == VERSION_V7 || version == VERSION_V8) && parts.size >= 31
+        val hasV5 = version >= 5 && parts.size >= 31
         val groupId = if (hasV5) parts[29].toLongOrNull()?.coerceAtLeast(0L) ?: 0L else 0L
         val groupName = if (hasV5) unescape(parts[30]) else ""
 
-        val hasV6 = (version == VERSION_V6 || version == VERSION_V7 || version == VERSION_V8) && parts.size >= 32
+        val hasV6 = version >= 6 && parts.size >= 32
         val scheduledTriggerEpoch = if (hasV6) parts[31].toLongOrNull() else null
 
-        val hasV7 = (version == VERSION_V7 || version == VERSION_V8) && parts.size >= 34
+        val hasV7 = version >= 7 && parts.size >= 34
         val deleteAfterRing = if (hasV7) (parts[32] == "1" && repeatDays.isEmpty()) else false
         val memo = if (hasV7) unescape(parts[33]) else ""
 
-        val hasV8 = version == VERSION_V8 && parts.size >= 35
+        val hasV8 = version >= 8 && parts.size >= 35
         val soundVolumePercent = if (hasV8) {
             AlarmAudioUtils.clampSoundVolumePercent(
                 parts[34].toIntOrNull() ?: AlarmItem.DEFAULT_SOUND_VOLUME_PERCENT
@@ -172,8 +163,7 @@ object AlarmCodec {
             maxSnoozeCount = maxSnoozeCount,
             snoozeUsedCount = snoozeUsedCount,
             snoozeUntilEpochMillis = snoozeUntil,
-            deadlineEnabled = deadlineEnabled,
-            deadlineOffsetMinutes = deadlineOffsetMinutes,
+            deadlineMinuteOfDay = deadline,
             activeDeadlineEpochMillis = activeDeadlineEpoch,
             missionType = missionType,
             missionTargetCount = missionTargetCount,

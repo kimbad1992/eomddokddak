@@ -551,11 +551,17 @@ fun MainAppShell(
                                     permissionsInitially = true
                                     showSettingsSheet = true
                                 },
-                                onOpenAlarmEditor = { alarm, isNew -> editingAlarm = alarm to isNew },
+                                onOpenAlarmEditor = { alarm, isNew ->
+                                    if (alarm.hasMissionInProgress) onCancelAlarmSnooze(alarm.id)
+                                    else editingAlarm = alarm to isNew
+                                },
                                 onCreateDraft = onCreateAlarmDraft,
                                 onToggleAlarm = onToggleAlarm,
                                 onToggleGroup = onToggleAlarmGroup,
-                                onMore = { moreAlarmId = it.id },
+                                onMore = {
+                                    if (it.hasMissionInProgress) onCancelAlarmSnooze(it.id)
+                                    else moreAlarmId = it.id
+                                },
                                 onCancelSnooze = onCancelAlarmSnooze,
                             )
                         }
@@ -630,7 +636,8 @@ fun MainAppShell(
                 Column {
                     SummaryRow("알람 편집", Icons.Outlined.Edit) {
                         moreAlarmId = null
-                        editingAlarm = moreAlarm to false
+                        if (moreAlarm.hasMissionInProgress) onCancelAlarmSnooze(moreAlarm.id)
+                        else editingAlarm = moreAlarm to false
                     }
                     SummaryRow("알람 체험", Icons.Outlined.PlayArrow, showDivider = true) {
                         moreAlarmId = null
@@ -728,7 +735,8 @@ fun MainAppShell(
             },
             onSwitchToExistingAlarm = { existing ->
                 onStopAlarmPreview()
-                editingAlarm = existing to false
+                if (existing.hasMissionInProgress) onCancelAlarmSnooze(existing.id)
+                else editingAlarm = existing to false
             },
             onRecordSavedSound = onRecordSavedAlarmSound,
             onRemoveSavedSound = onRemoveSavedAlarmSound,

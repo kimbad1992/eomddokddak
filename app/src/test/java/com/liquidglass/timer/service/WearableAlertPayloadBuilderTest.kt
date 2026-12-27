@@ -42,7 +42,7 @@ class WearableAlertPayloadBuilderTest {
             minute = 0,
             label = "기상",
             snoozeMinutes = 5,
-            deadlineEnabled = true,
+            deadlineMinuteOfDay = 435,
             missionType = AlarmMissionType.MATH
         )
         val atDeadline = ActiveRingingAlarm(
@@ -53,25 +53,25 @@ class WearableAlertPayloadBuilderTest {
         )
 
         val payload = WearableAlertPayloadBuilder.buildAlarmRinging(atDeadline)
-        assertEquals("데드라인 · 기상", payload.title)
+        assertEquals("기상 마감 · 기상", payload.title)
         assertTrue(payload.text.contains("폰에서 [수학] 미션을 완료해야 꺼집니다"))
         assertEquals(listOf(WearableActionKind.ALARM_DISMISS), payload.actions.map { it.kind })
 
-        // Tapping "알람 끄기" on wrist replies with explicit phone-mission prompt and no snooze bypass
+        assertEquals("폰에서 미션 수행", payload.actions.single().title)
         val prompt = WearableAlertPayloadBuilder.buildMissionRequiredPrompt(atDeadline)
-        assertEquals("데드라인 · 폰에서 미션 수행 필요", prompt.title)
+        assertEquals("기상 마감 · 폰에서 미션 수행 필요", prompt.title)
         assertTrue(prompt.text.contains("수학 문제 미션을 휴대폰에서 완료해야 알람이 꺼집니다"))
         assertTrue(prompt.actions.isEmpty())
     }
 
     @Test
-    fun preDeadlineMissionAlarm_allowsSnoozeAndShowsNormalWristActions() {
+    fun preDeadlineMissionAlarm_allowsSnoozeAndGuidesUserToPhone() {
         val alarm = AlarmItem(
             id = 3L,
             hour = 7,
             minute = 0,
             snoozeMinutes = 5,
-            deadlineEnabled = true,
+            deadlineMinuteOfDay = 435,
             missionType = AlarmMissionType.NFC
         )
         val preDeadline = ActiveRingingAlarm(
@@ -82,7 +82,9 @@ class WearableAlertPayloadBuilderTest {
         )
 
         val payload = WearableAlertPayloadBuilder.buildAlarmRinging(preDeadline)
-        assertFalse(payload.title.contains("데드라인"))
+        assertFalse(payload.title.contains("기상 마감"))
+        assertTrue(payload.text.contains("폰에서"))
+        assertEquals("폰에서 미션 수행", payload.actions.first().title)
         assertEquals(
             listOf(WearableActionKind.ALARM_DISMISS, WearableActionKind.ALARM_SNOOZE),
             payload.actions.map { it.kind }
@@ -96,7 +98,6 @@ class WearableAlertPayloadBuilderTest {
             hour = 7,
             minute = 0,
             snoozeMinutes = 3,
-            deadlineEnabled = false,
             missionType = AlarmMissionType.WALK_STEPS
         )
         val ringing = ActiveRingingAlarm(
@@ -110,6 +111,21 @@ class WearableAlertPayloadBuilderTest {
         assertTrue(prompt.text.contains("일어나서 걷기"))
         assertEquals(listOf(WearableActionKind.ALARM_SNOOZE), prompt.actions.map { it.kind })
         assertEquals("3분 스누즈", prompt.actions[0].title)
+    }
+
+    @Test
+    fun waitingMissionOffersPhoneResumeForSnoozeDeadlineAndRetry() {
+        val limit = 1_800_000_000_000L
+        val alarm = AlarmItem(
+            id = 8, hour = 7, minute = 0, label = "운동", missionType = AlarmMissionType.SHAKE,
+            deadlineMinuteOfDay = 435, activeDeadlineEpochMillis = limit, firstTriggeredEpochMillis = limit - 900_000
+        )
+        for ((time, label) in listOf(limit - 300_000 to "스누즈", limit to "기상 마감", limit + 300_000 to "재시도")) {
+            val waiting = alarm.copy(snoozeUntilEpochMillis = time)
+            val payload = WearableAlertPayloadBuilder.buildAlarmSnoozed(waiting, time)
+            assertEquals("운동 · $label", payload.title)
+            assertEquals("폰에서 미션 수행", payload.actions.single().title)
+        }
     }
 
     @Test
@@ -172,7 +188,7 @@ class WearableAlertPayloadBuilderTest {
             hour = 6,
             minute = 45,
             label = "기상",
-            deadlineEnabled = true,
+            deadlineMinuteOfDay = 435,
             missionType = AlarmMissionType.MATH
         )
         val atDeadline = ActiveRingingAlarm(
@@ -183,7 +199,7 @@ class WearableAlertPayloadBuilderTest {
         )
 
         val pulse1 = WearableAlertPayloadBuilder.buildAlarmRinging(atDeadline, pulseIndex = 1, elapsedMillis = 5_000L)
-        assertEquals("데드라인 · 기상", pulse1.title)
+        assertEquals("기상 마감 · 기상", pulse1.title)
         assertTrue(pulse1.text.contains("울림 0:05"))
         assertTrue(pulse1.text.contains("폰에서 [수학] 미션을 완료해야 꺼집니다"))
         assertEquals(listOf(WearableActionKind.ALARM_DISMISS), pulse1.actions.map { it.kind })

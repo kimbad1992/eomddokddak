@@ -20,7 +20,7 @@ class AlarmRingingCoordinatorTest {
         maxSnoozeCount: Int = 3,
         snoozeUsedCount: Int = 0,
         deadlineEnabled: Boolean = false,
-        deadlineOffsetMinutes: Int = 10,
+        deadlineMinuteOfDay: Int = 430,
         activeDeadlineEpochMillis: Long? = null,
         missionType: AlarmMissionType = AlarmMissionType.SLIDE,
         enabled: Boolean = true,
@@ -35,8 +35,7 @@ class AlarmRingingCoordinatorTest {
         snoozeMinutes = snoozeMinutes,
         maxSnoozeCount = maxSnoozeCount,
         snoozeUsedCount = snoozeUsedCount,
-        deadlineEnabled = deadlineEnabled,
-        deadlineOffsetMinutes = deadlineOffsetMinutes,
+        deadlineMinuteOfDay = deadlineMinuteOfDay.takeIf { deadlineEnabled },
         activeDeadlineEpochMillis = activeDeadlineEpochMillis,
         missionType = missionType,
         deleteAfterRing = deleteAfterRing
@@ -171,13 +170,13 @@ class AlarmRingingCoordinatorTest {
     }
 
     @Test
-    fun realtimeDeadlineEscalation_locksOutSnoozeAndActivatesMissionWhileRinging() {
+    fun realtimeDeadlineEscalation_locksOutSnoozeAndKeepsMissionWhileRinging() {
         val coordinator = AlarmRingingCoordinator()
-        val t0 = 1_766_617_200_000L
+        val t0 = java.time.ZonedDateTime.of(2026, 12, 25, 7, 0, 0, 0, java.time.ZoneId.systemDefault())
+            .toInstant().toEpochMilli()
         val alarm = makeAlarm(
             id = 5L,
             deadlineEnabled = true,
-            deadlineOffsetMinutes = 10,
             missionType = AlarmMissionType.MATH
         )
         val store = mapOf(5L to alarm)
@@ -185,7 +184,7 @@ class AlarmRingingCoordinatorTest {
         val effStart = coordinator.onTrigger(alarm, 5L, false, false, false, t0) { store[it] }
         assertFalse(coordinator.active!!.isDeadlineReached)
         assertTrue(coordinator.active!!.canSnooze)
-        assertFalse(coordinator.active!!.isMissionRequiredNow)
+        assertTrue(coordinator.active!!.isMissionRequiredNow)
         val watch = effStart.filterIsInstance<Effect.ArmDeadlineWatch>().single()
         assertEquals(t0 + 10 * 60_000L, watch.deadlineEpochMillis)
 

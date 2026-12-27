@@ -18,6 +18,7 @@ enum class RescheduleReason {
  * reboot / Direct Boot / clock change / timezone change / app restart.
  *
  * Policies:
+ * - Preserve unfinished wake-up missions at their fixed deadline, including long waits and retries.
  * - Future snooze: reschedule exact trigger (clamped if system clock jumped backwards)
  *   and re-post the snooze notification on reboot/update/time changes.
  * - Expired snooze or expired primary alarm within [REBOOT_GRACE_WINDOW_MS] (5 min):
@@ -28,7 +29,6 @@ enum class RescheduleReason {
 object AlarmReschedulePlanner {
 
     const val REBOOT_GRACE_WINDOW_MS = 5 * 60_000L
-    const val DEADLINE_TOLERANCE_MS = 3_000L
     private const val SNOOZE_BACKWARD_CLOCK_SLACK_MS = 90_000L
 
     sealed interface Action {
@@ -43,7 +43,6 @@ object AlarmReschedulePlanner {
         data class ScheduleSnooze(
             val alarm: AlarmItem,
             val snoozeAtMillis: Long,
-            val isDeadline: Boolean,
             val repostSnoozeNotification: Boolean,
             val clampedRuntime: Boolean
         ) : Action
@@ -84,11 +83,15 @@ object AlarmReschedulePlanner {
                 continue
             }
 
+            val missionRecovery = recoverMission(alarm, nowMillis, zoneId, shouldRepostSnoozeNotif)
+            if (missionRecovery != null) {
+                actions += missionRecovery
+                continue
+            }
+
             val snoozeAt = alarm.snoozeUntilEpochMillis
             if (snoozeAt != null) {
-                val isDeadline = alarm.deadlineEnabled &&
-                    alarm.activeDeadlineEpochMillis != null &&
-                    snoozeAt >= alarm.activeDeadlineEpochMillis - DEADLINE_TOLERANCE_MS
+                val isDeadline = alarm.pendingKind != AlarmTriggerKind.SNOOZE
 
                 if (snoozeAt > nowMillis) {
                     val snoozeSpanMs = alarm.snoozeMinutes.coerceAtLeast(1) * 60_000L
@@ -101,7 +104,6 @@ object AlarmReschedulePlanner {
                     actions += Action.ScheduleSnooze(
                         alarm = alarm,
                         snoozeAtMillis = effectiveSnoozeAt,
-                        isDeadline = isDeadline,
                         repostSnoozeNotification = shouldRepostSnoozeNotif,
                         clampedRuntime = clamped
                     )
@@ -178,5 +180,45 @@ object AlarmReschedulePlanner {
         }
 
         return actions
+    }
+
+    /** Preserve a waiting final ring or retry even when the ordinary snooze grace period is over. */
+    private fun recoverMission(
+        alarm: AlarmItem, now: Long, zone: ZoneId, repost: Boolean
+    ): Action? {
+        if (!alarm.missionType.requiresMissionUi) return null
+        val wait = alarm.snoozeUntilEpochMillis
+        val start = alarm.firstTriggeredEpochMillis ?: alarm.scheduledTriggerEpochMillis?.takeIf { it <= now }
+        val limit = alarm.activeDeadlineEpochMillis ?: start?.let {
+            AlarmScheduleCalculator.deadlineEpoch(alarm, it, zone)
+        }
+        if (limit == null) {
+            if (wait != null || !alarm.hasMissionInProgress || start == null) return null
+            if (now - start < AlarmRingingCoordinator.DEFAULT_AUTO_SILENCE_TIMEOUT_MS) {
+                return Action.FireMissedWithinGrace(alarm, true, false, start)
+            }
+            val next = if (alarm.isRepeating) AlarmScheduleCalculator.computeNextTriggerMillis(
+                alarm, Instant.ofEpochMilli(now).atZone(zone)
+            ) else null
+            return Action.MarkMissedAndReschedule(alarm, start, !alarm.isRepeating, next)
+        }
+
+        val episode = alarm.copy(activeDeadlineEpochMillis = limit, firstTriggeredEpochMillis = start)
+        val due = wait ?: start ?: limit
+        if (wait != null && wait > now && episode.pendingKind != AlarmTriggerKind.SNOOZE) {
+            return Action.ScheduleSnooze(episode, wait, repost, clampedRuntime = episode != alarm)
+        }
+        if (now >= limit) {
+            if (!alarm.hasMissionInProgress && now - limit > REBOOT_GRACE_WINDOW_MS) return null
+            return Action.FireMissedWithinGrace(episode, true, true, due)
+        }
+        if (due > now) return null
+        val stillRinging = wait == null && alarm.hasMissionInProgress &&
+            now - due < AlarmRingingCoordinator.DEFAULT_AUTO_SILENCE_TIMEOUT_MS
+        return if (stillRinging || now - due <= REBOOT_GRACE_WINDOW_MS) {
+            Action.FireMissedWithinGrace(episode, true, false, due)
+        } else {
+            Action.ScheduleSnooze(episode, limit, repostSnoozeNotification = true, clampedRuntime = true)
+        }
     }
 }

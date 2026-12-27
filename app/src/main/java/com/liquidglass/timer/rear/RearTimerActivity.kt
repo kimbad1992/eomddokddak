@@ -249,7 +249,7 @@ private fun RearAlarmRingingScreen(
             ) {
                 Text(
                     text = when {
-                        ringing.isDeadlineReached -> "데드라인 · 미션 필수"
+                        ringing.isDeadlineReached -> "기상 마감 도달 · 미션 필수"
                         ringing.isFromSnooze -> "엄똑딱 · 다시 알림"
                         else -> "엄똑딱 알람"
                     },
@@ -287,7 +287,7 @@ private fun RearAlarmRingingScreen(
                     if (ringing.canSnooze) {
                         Spacer(modifier = Modifier.height(8.dp))
                         GlassomButton(
-                            text = "${alarm.snoozeMinutes}분 뒤 다시 알림",
+                            text = ringing.snoozeActionLabel(System.currentTimeMillis()),
                             onClick = {
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                 onSnooze()

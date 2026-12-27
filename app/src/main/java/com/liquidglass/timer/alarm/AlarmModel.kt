@@ -72,8 +72,7 @@ data class AlarmItem(
     val maxSnoozeCount: Int = 3, // 0 = unlimited, 1, 3
     val snoozeUsedCount: Int = 0,
     val snoozeUntilEpochMillis: Long? = null,
-    val deadlineEnabled: Boolean = false,
-    val deadlineOffsetMinutes: Int = 15, // 10, 15, 20, 30 min after alarm time
+    val deadlineMinuteOfDay: Int? = null, // local clock, 0..1439. Null disables the wake-up deadline.
     val activeDeadlineEpochMillis: Long? = null,
     val missionType: AlarmMissionType = AlarmMissionType.SLIDE,
     val missionTargetCount: Int = 20, // Steps (10/20/30/50) or Shakes (15/30/50)
@@ -131,9 +130,48 @@ data class AlarmItem(
             return String.format(Locale.US, "%d:%02d", h12, minute)
         }
 
+    val minuteOfDay: Int get() = hour * 60 + minute
+    val deadlineEnabled: Boolean get() = missionType.requiresMissionUi && deadlineMinuteOfDay != null
+    val hasMissionInProgress: Boolean
+        get() = enabled && missionType.requiresMissionUi &&
+            (firstTriggeredEpochMillis != null || snoozeUntilEpochMillis != null)
+
+    // A follow-up at the limit is the final ring. Only automatic retries can occur later.
+    val pendingKind: AlarmTriggerKind
+        get() {
+            val at = snoozeUntilEpochMillis ?: return AlarmTriggerKind.PRIMARY
+            val limit = activeDeadlineEpochMillis?.takeIf { deadlineEnabled } ?: return AlarmTriggerKind.SNOOZE
+            return when {
+                at < limit -> AlarmTriggerKind.SNOOZE
+                at == limit -> AlarmTriggerKind.DEADLINE
+                else -> AlarmTriggerKind.RETRY
+            }
+        }
+
+    val pendingLabel: String
+        get() = when (pendingKind) {
+            AlarmTriggerKind.DEADLINE -> "기상 마감"
+            AlarmTriggerKind.RETRY -> "재시도"
+            else -> "스누즈"
+        }
+
+    fun expectsTrigger(kind: AlarmTriggerKind, atMillis: Long): Boolean {
+        if (!enabled) return false
+        return when (kind) {
+            AlarmTriggerKind.PRIMARY -> scheduledTriggerEpochMillis == atMillis && !hasMissionInProgress
+            AlarmTriggerKind.SNOOZE, AlarmTriggerKind.RETRY ->
+                snoozeUntilEpochMillis == atMillis && pendingKind == kind
+            AlarmTriggerKind.DEADLINE -> deadlineEnabled && pendingKind != AlarmTriggerKind.RETRY &&
+                (activeDeadlineEpochMillis ?: scheduledTriggerEpochMillis?.let {
+                    AlarmScheduleCalculator.deadlineEpoch(this, it)
+                }) == atMillis
+        }
+    }
+
     val formattedDeadlineClock: String
         get() {
-            val totalMin = (hour * 60 + minute + deadlineOffsetMinutes) % (24 * 60)
+            val totalMin = deadlineMinuteOfDay ?: return ""
+            val prefix = if (totalMin < minuteOfDay) "다음 날 " else ""
             val dh = totalMin / 60
             val dm = totalMin % 60
             val period = if (dh < 12) "오전" else "오후"
@@ -142,7 +180,7 @@ data class AlarmItem(
                 dh > 12 -> dh - 12
                 else -> dh
             }
-            return String.format(Locale.US, "%s %d:%02d", period, h12, dm)
+            return prefix + String.format(Locale.US, "%s %d:%02d", period, h12, dm)
         }
 
     val isSoundBoosted: Boolean
@@ -187,7 +225,7 @@ data class AlarmItem(
         const val MAX_MEMO_LENGTH = 200
         val SNOOZE_OPTIONS = listOf(0, 3, 5, 10)
         val MAX_SNOOZE_OPTIONS = listOf(1, 3, 0) // 1회, 3회, 무제한(0)
-        val DEADLINE_OFFSET_OPTIONS = listOf(10, 15, 20, 30)
+        const val DEFAULT_DEADLINE_DELAY_MINUTES = 15
         val WALK_STEP_OPTIONS = listOf(10, 20, 30, 50)
         val SHAKE_COUNT_OPTIONS = listOf(15, 30, 50)
         val WEEKDAYS = setOf(1, 2, 3, 4, 5)
@@ -221,6 +259,10 @@ data class AlarmPreviewConfig(
     val customTimings: List<Long>
 )
 
+enum class AlarmTriggerKind(val requestMask: Int) {
+    PRIMARY(0), SNOOZE(0x20000000), DEADLINE(0x10000000), RETRY(0x30000000)
+}
+
 data class ActiveRingingAlarm(
     val alarm: AlarmItem,
     val triggeredAtMillis: Long,
@@ -246,17 +288,15 @@ data class ActiveRingingAlarm(
             (alarm.maxSnoozeCount - alarm.snoozeUsedCount).coerceAtLeast(0)
         }
 
-    /**
-     * When Deadline mode is enabled, missions activate ONLY on the deadline alarm
-     * (never during pre-deadline snooze). When Deadline mode is disabled, missions
-     * activate on final dismissal (while Snooze stays mission-free).
-     */
-    val isMissionRequiredNow: Boolean
-        get() = when {
-            !alarm.missionType.requiresMissionUi -> false
-            alarm.deadlineEnabled -> isDeadlineReached
-            else -> true
-        }
+    val isMissionRequiredNow: Boolean get() = alarm.missionType.requiresMissionUi
+
+    fun snoozeHitsDeadline(atMillis: Long): Boolean {
+        val limit = alarm.activeDeadlineEpochMillis ?: return false
+        return atMillis + alarm.snoozeMinutes * 60_000L >= limit
+    }
+
+    fun snoozeActionLabel(atMillis: Long): String =
+        if (snoozeHitsDeadline(atMillis)) "기상 마감에 다시 알림" else "${alarm.snoozeMinutes}분 뒤 다시 알림"
 }
 
 object AlarmScheduleCalculator {
@@ -272,6 +312,20 @@ object AlarmScheduleCalculator {
     )
 
     fun dayShortLabel(isoDay: Int): String = dayLabels[isoDay] ?: ""
+
+    /** Use the scheduled local date, never the time a delayed broadcast was delivered. */
+    fun deadlineEpoch(
+        alarm: AlarmItem,
+        primaryMillis: Long,
+        zone: ZoneId = ZoneId.systemDefault()
+    ): Long? {
+        val limit = alarm.deadlineMinuteOfDay?.takeIf { alarm.deadlineEnabled } ?: return null
+        if (limit == alarm.minuteOfDay) return primaryMillis
+        val start = Instant.ofEpochMilli(primaryMillis).atZone(zone)
+        val date = if (limit < alarm.minuteOfDay) start.toLocalDate().plusDays(1) else start.toLocalDate()
+        val local = date.atTime(limit / 60, limit % 60)
+        return ZonedDateTime.ofLocal(local, zone, start.offset).toInstant().toEpochMilli().coerceAtLeast(primaryMillis)
+    }
 
     fun computeNextTriggerMillis(
         alarm: AlarmItem,
@@ -330,7 +384,7 @@ object AlarmScheduleCalculator {
             return rawNext to false
         }
         return if (rawNext >= activeDeadlineEpochMillis) {
-            activeDeadlineEpochMillis.coerceAtLeast(nowMillis + 5_000L) to true
+            activeDeadlineEpochMillis to true
         } else {
             rawNext to false
         }

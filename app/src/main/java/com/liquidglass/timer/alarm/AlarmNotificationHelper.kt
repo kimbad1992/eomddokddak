@@ -80,12 +80,12 @@ object AlarmNotificationHelper {
     fun buildRingingNotification(context: Context, active: ActiveRingingAlarm): Notification {
         ensureChannels(context)
         val alarm = active.alarm
-        val displayAlarm = if (active.queuedCount > 0) {
+        val displayAlarm = if (active.queuedCount > 0 || active.isDeadlineReached) {
             val baseLabel = alarm.label.ifBlank { "엄똑딱 알람" }
-            alarm.copy(label = "$baseLabel (+${active.queuedCount}개 대기 중)")
-        } else {
-            alarm
-        }
+            val prefix = if (active.isDeadlineReached) "기상 마감 · " else ""
+            val queue = if (active.queuedCount > 0) " (+${active.queuedCount}개 대기 중)" else ""
+            alarm.copy(label = "$prefix$baseLabel$queue")
+        } else alarm
 
         val fullScreenPendingIntent = PendingIntent.getActivity(
             context,
@@ -126,7 +126,7 @@ object AlarmNotificationHelper {
                 add(
                     TimerNotificationAction(
                         iconRes = android.R.drawable.ic_popup_reminder,
-                        title = "${alarm.snoozeMinutes}분 뒤",
+                        title = if (active.snoozeHitsDeadline(System.currentTimeMillis())) "기상 마감에 알림" else "${alarm.snoozeMinutes}분 뒤",
                         intent = broadcastAlarmActionIntent(
                             context = context,
                             action = AlarmReceiver.ACTION_SNOOZE_FROM_NOTIFICATION,
@@ -174,7 +174,7 @@ object AlarmNotificationHelper {
 
         val cancelSnoozeAction = TimerNotificationAction(
             iconRes = android.R.drawable.ic_menu_close_clear_cancel,
-            title = "스누즈 해제",
+            title = if (alarm.hasMissionInProgress) "지금 미션 수행" else "스누즈 해제",
             intent = cancelPendingIntent
         )
 

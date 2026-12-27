@@ -90,8 +90,15 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    private fun openPendingMission(alarmId: Long): Boolean {
+        if (AlarmRepository.getById(alarmId)?.hasMissionInProgress != true) return false
+        AlarmScheduler.resumeMission(appContext, alarmId)
+        return true
+    }
+
     fun saveAlarm(draft: AlarmItem) {
         stopPreview()
+        if (openPendingMission(draft.id)) return
         val conflict = AlarmConflictDetector.findTimeConflict(draft, AlarmRepository.alarms.value)
         if (conflict != null && conflict.kind == AlarmConflictKind.EXACT_DUPLICATE) {
             showBanner(AlarmConflictDetector.formatConflictSummary(conflict))
@@ -121,7 +128,7 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         }
         _undoToastState.update { it.removeById(normalized.id) }
         pruneUnusedMediaAsync()
-        AlarmScheduler.cancelSnooze(appContext, normalized.id)
+        AlarmScheduler.cancelFollowUps(appContext, normalized.id)
         cancelSnoozeNotification(normalized.id)
         val triggerAt = AlarmScheduler.schedulePrimary(appContext, normalized)
         if (triggerAt != null) {
@@ -161,7 +168,10 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
     fun setGroupEnabled(groupId: Long, enabled: Boolean) {
         if (groupId == 0L) return
         val updated = AlarmRepository.setGroupEnabled(groupId, enabled)
-        if (updated.isEmpty()) return
+        if (updated.isEmpty()) {
+            alarms.value.firstOrNull { it.groupId == groupId && it.hasMissionInProgress }?.let { openPendingMission(it.id) }
+            return
+        }
         if (enabled) {
             var nextTrigger: Long? = null
             for (alarm in updated) {
@@ -189,6 +199,7 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleAlarm(alarmId: Long, enabled: Boolean) {
+        if (openPendingMission(alarmId)) return
         val updated = AlarmRepository.setEnabled(alarmId, enabled, synchronous = true) ?: return
         if (enabled) {
             val triggerAt = AlarmScheduler.schedulePrimary(appContext, updated)
@@ -216,16 +227,23 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun deleteAlarms(alarmIds: Set<Long>) {
         if (alarmIds.isEmpty()) return
-        val deletedList = AlarmRepository.alarms.value.filter { it.id in alarmIds }
+        val selected = alarms.value.filter { it.id in alarmIds }
+        val deletedList = selected.filterNot { it.hasMissionInProgress }
+        val deletableIds = deletedList.mapTo(mutableSetOf()) { it.id }
+        if (deletedList.size < selected.size) showBanner("진행 중인 미션 알람은 유지됩니다")
+        if (deletableIds.isEmpty()) {
+            selected.firstOrNull()?.let { openPendingMission(it.id) }
+            return
+        }
         val hasActiveService = AlarmRepository.activeRinging.value != null
-        for (alarmId in alarmIds) {
+        for (alarmId in deletableIds) {
             AlarmScheduler.cancelAllForAlarm(appContext, alarmId)
             cancelSnoozeNotification(alarmId)
             if (hasActiveService) {
                 AlarmForegroundService.sendAction(appContext, AlarmForegroundService.ACTION_CANCEL_EXTERNAL, alarmId)
             }
         }
-        AlarmRepository.deleteAll(alarmIds)
+        AlarmRepository.deleteAll(deletableIds)
         if (deletedList.isNotEmpty()) {
             val sanitizedBatch = deletedList.map { deleted ->
                 deleted.copy(
@@ -236,7 +254,7 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
                     scheduledTriggerEpochMillis = null
                 )
             }
-            _restoredHighlightTokens.update { it - alarmIds }
+            _restoredHighlightTokens.update { it - deletableIds }
             _undoToastState.update { it.pushAll(sanitizedBatch) }
             scheduleUndoTimeout()
         }
@@ -333,6 +351,7 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
 
     fun testRingAlarm(alarm: AlarmItem) {
         stopPreview()
+        if (openPendingMission(alarm.id)) return
         AlarmForegroundService.launchTestRing(
             context = appContext,
             alarmId = alarm.id,
@@ -341,6 +360,7 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cancelSnooze(alarmId: Long) {
+        if (openPendingMission(alarmId)) return
         AlarmScheduler.cancelSnoozeAndReschedule(appContext, alarmId)
         showBanner("다시 알림이 해제되었습니다")
     }

@@ -237,7 +237,7 @@ object AlarmRepository {
         var updated: List<AlarmItem> = emptyList()
         _alarms.update { current ->
             val mapped = current.map { item ->
-                if (item.groupId == groupId) {
+                if (item.groupId == groupId && !item.hasMissionInProgress) {
                     val next = item.copy(
                         enabled = enabled,
                         snoozeUntilEpochMillis = if (!enabled) null else item.snoozeUntilEpochMillis,
@@ -251,7 +251,7 @@ object AlarmRepository {
                     item
                 }
             }
-            updated = mapped.filter { it.groupId == groupId }
+            updated = mapped.filter { it.groupId == groupId && !it.hasMissionInProgress }
             store?.saveAll(mapped)
             mapped
         }

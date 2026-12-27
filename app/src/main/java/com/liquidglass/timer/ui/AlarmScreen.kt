@@ -541,7 +541,7 @@ private fun NextAlarmSummaryCard(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Outlined.Alarm, null, tint = palette.accent, modifier = Modifier.size(17.dp))
                     Text(
-                        if (nextAlarm.isSnoozed) "다시 알림 예약됨" else "다음 알람",
+                        if (nextAlarm.isSnoozed) "${nextAlarm.pendingLabel} 예약됨" else "다음 알람",
                         style = MaterialTheme.typography.labelLarge, color = palette.accent
                     )
                 }
@@ -965,7 +965,7 @@ private fun AlarmListCard(
                 if (alarm.missionType.requiresMissionUi) {
                     GlassomBadge(text = alarm.missionType.shortLabel, tone = GlassomBadgeTone.Accent)
                     if (alarm.deadlineEnabled) {
-                        GlassomBadge(text = "마감 ${alarm.formattedDeadlineClock}", tone = GlassomBadgeTone.Danger)
+                        GlassomBadge(text = "기상 마감 ${alarm.formattedDeadlineClock}", tone = GlassomBadgeTone.Danger)
                     }
                 }
                 if (!alarm.soundEnabled && !alarm.vibrationEnabled) {
@@ -977,13 +977,14 @@ private fun AlarmListCard(
         val snoozeUntil = alarm.snoozeUntilEpochMillis
         if (!isSelectionMode && snoozeUntil != null && snoozeUntil > System.currentTimeMillis()) {
             GlassomButton(
-                text = "${AlarmScheduleCalculator.formatClockFromEpoch(snoozeUntil)} 해제",
+                text = if (alarm.hasMissionInProgress) "지금 미션 수행"
+                    else "${AlarmScheduleCalculator.formatClockFromEpoch(snoozeUntil)} 해제",
                 onClick = onCancelSnooze,
                 variant = GlassomButtonVariant.Default,
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Outlined.Snooze,
-                        contentDescription = "스누즈 해제",
+                        contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )
                 }

@@ -73,10 +73,26 @@ class AlarmForegroundService : Service() {
         when (action) {
             ACTION_TRIGGER_ALARM -> {
                 val alarmId = intent.getLongExtra(AlarmScheduler.EXTRA_ALARM_ID, -1L)
-                val isSnooze = intent.getBooleanExtra(AlarmScheduler.EXTRA_IS_SNOOZE, false)
-                val isDeadline = intent.getBooleanExtra(AlarmScheduler.EXTRA_IS_DEADLINE, false)
                 val isTest = intent.getBooleanExtra(AlarmScheduler.EXTRA_IS_TEST, false)
-                val loaded = AlarmRepository.getById(alarmId)
+                val kind = AlarmTriggerKind.entries.firstOrNull { it.name == intent.getStringExtra(AlarmScheduler.EXTRA_TRIGGER_KIND) }
+                val expected = intent.getLongExtra(AlarmScheduler.EXTRA_EXPECTED_AT, -1L)
+                val resume = intent.getLongExtra(AlarmScheduler.EXTRA_RESUME_EPISODE, -1L)
+                val loaded = AlarmRepository.getById(alarmId)?.takeIf { alarm ->
+                    when {
+                        isTest -> !alarm.hasMissionInProgress
+                        kind != null -> alarm.expectsTrigger(kind, expected)
+                        resume >= 0L -> alarm.hasMissionInProgress && (alarm.firstTriggeredEpochMillis ?: 0L) == resume
+                        else -> !alarm.missionType.requiresMissionUi
+                    }
+                }
+                val isSnooze = when (kind) {
+                    AlarmTriggerKind.PRIMARY -> false
+                    AlarmTriggerKind.DEADLINE -> loaded?.hasMissionInProgress == true
+                    AlarmTriggerKind.SNOOZE, AlarmTriggerKind.RETRY -> true
+                    null -> intent.getBooleanExtra(AlarmScheduler.EXTRA_IS_SNOOZE, false)
+                }
+                val isDeadline = kind == AlarmTriggerKind.DEADLINE || kind == AlarmTriggerKind.RETRY ||
+                    intent.getBooleanExtra(AlarmScheduler.EXTRA_IS_DEADLINE, false)
                 val effects = coordinator.onTrigger(
                     loaded = loaded,
                     alarmId = alarmId,
@@ -87,6 +103,7 @@ class AlarmForegroundService : Service() {
                     lookupAlarm = AlarmRepository::getById
                 )
                 executeEffects(effects, ensureForegroundBeforeStop = startedAsForegroundAction)
+                AlarmWakeLockHolder.releaseHandoff()
                 // Always satisfy Android 12+ startForeground contract if startForegroundService was used
                 if (!isForegroundStarted && coordinator.active == null) {
                     startForegroundCompat(AlarmNotificationHelper.buildCleanupNotification(this))
@@ -100,20 +117,26 @@ class AlarmForegroundService : Service() {
 
             ACTION_SILENCE_FOR_CAPTURE -> {
                 val alarmId = intent.getLongExtra(AlarmScheduler.EXTRA_ALARM_ID, coordinator.activeAlarmId)
-                val effects = coordinator.onSilenceForCapture(alarmId)
+                val input = AlarmRingingCoordinator.DismissInput.entries.firstOrNull {
+                    it.name == intent.getStringExtra(EXTRA_DISMISS_INPUT)
+                } ?: AlarmRingingCoordinator.DismissInput.SLIDE
+                val effects = if (intent.getLongExtra(EXTRA_RING, -1L) == coordinator.active?.triggeredAtMillis) {
+                    coordinator.onSilenceForCapture(alarmId, input)
+                } else emptyList()
                 executeEffects(effects, ensureForegroundBeforeStop = false)
             }
 
             ACTION_DISMISS -> {
                 val alarmId = intent.getLongExtra(AlarmScheduler.EXTRA_ALARM_ID, coordinator.activeAlarmId)
                 val photoPath = intent.getStringExtra(EXTRA_PHOTO_PATH)
-                val viaEmergency = intent.getBooleanExtra(EXTRA_EMERGENCY_DISMISS, false)
+                if (intent.hasExtra(EXTRA_RING) &&
+                    intent.getLongExtra(EXTRA_RING, -1L) != coordinator.active?.triggeredAtMillis
+                ) return START_NOT_STICKY
                 val providedLogId = intent.getLongExtra(EXTRA_LOG_ID, -1L)
                 val effects = coordinator.onDismiss(
                     alarmId = alarmId,
                     nowMillis = System.currentTimeMillis(),
                     photoPath = photoPath,
-                    dismissedViaEmergency = viaEmergency,
                     providedLogId = providedLogId,
                     reason = AlarmRingingCoordinator.DismissReason.USER,
                     lookupAlarm = AlarmRepository::getById
@@ -171,11 +194,12 @@ class AlarmForegroundService : Service() {
             when (effect) {
                 is AlarmRingingCoordinator.Effect.CancelSnoozeNotification -> {
                     AlarmNotificationHelper.cancelSnoozeNotification(this, effect.alarmId)
+                    AlarmScheduler.cancelWait(this, effect.alarmId)
                 }
 
                 is AlarmRingingCoordinator.Effect.CancelSnoozeScheduleAndNotif -> {
                     AlarmNotificationHelper.cancelSnoozeNotification(this, effect.alarmId)
-                    AlarmScheduler.cancelSnooze(this, effect.alarmId)
+                    AlarmScheduler.cancelFollowUps(this, effect.alarmId)
                 }
 
                 is AlarmRingingCoordinator.Effect.DisableOneShotAlarm -> {
@@ -215,12 +239,7 @@ class AlarmForegroundService : Service() {
                 is AlarmRingingCoordinator.Effect.ScheduleSnooze -> {
                     val alarm = AlarmRepository.getById(effect.alarmId)
                     if (alarm != null) {
-                        AlarmScheduler.scheduleSnooze(
-                            context = this,
-                            alarm = alarm,
-                            snoozeTriggerMillis = effect.snoozeTriggerMillis,
-                            isDeadlineTrigger = effect.isDeadlineTrigger
-                        )
+                        AlarmScheduler.scheduleEvent(this, alarm.id, effect.snoozeTriggerMillis, alarm.pendingKind)
                     }
                 }
 
@@ -325,6 +344,13 @@ class AlarmForegroundService : Service() {
                     val queueGrew = effect.active.queuedCount > lastWearableQueuedCount
                     lastWearableDeadlineNotified = effect.active.isDeadlineReached
                     lastWearableQueuedCount = effect.active.queuedCount
+                    if (escalatedToDeadline && !coordinator.isCapturingDismiss) {
+                        missionQuietJob?.cancel()
+                        missionQuietJob = null
+                        soundController.setMissionDucked(false)
+                        acquireWakeLock()
+                        startActiveAlertOutput(effect.active.alarm)
+                    }
                     if ((escalatedToDeadline || queueGrew) &&
                         !coordinator.isCapturingDismiss &&
                         missionQuietJob?.isActive != true
@@ -348,7 +374,8 @@ class AlarmForegroundService : Service() {
 
                 is AlarmRingingCoordinator.Effect.ArmDeadlineWatch -> {
                     deadlineWatchJob?.cancel()
-                    val waitMs = (effect.deadlineEpochMillis - System.currentTimeMillis()).coerceAtLeast(1_000L)
+                    AlarmScheduler.scheduleEvent(this, effect.alarmId, effect.deadlineEpochMillis, AlarmTriggerKind.DEADLINE)
+                    val waitMs = (effect.deadlineEpochMillis - System.currentTimeMillis()).coerceAtLeast(1L)
                     deadlineWatchJob = serviceScope.launch {
                         delay(waitMs)
                         val tickEffects = coordinator.onDeadlineReachedTick(
@@ -649,7 +676,8 @@ class AlarmForegroundService : Service() {
         const val ACTION_CANCEL_SNOOZE = "com.liquidglass.timer.alarm.ACTION_CANCEL_SNOOZE"
 
         const val EXTRA_PHOTO_PATH = "extra_wake_photo_path"
-        const val EXTRA_EMERGENCY_DISMISS = "extra_emergency_dismiss"
+        private const val EXTRA_DISMISS_INPUT = "dismiss_input"
+        private const val EXTRA_RING = "ring_started_at"
         const val EXTRA_LOG_ID = "extra_wake_log_id"
 
         private const val MISSION_QUIET_WINDOW_MS = 20_000L
@@ -661,14 +689,16 @@ class AlarmForegroundService : Service() {
             action: String,
             alarmId: Long,
             photoPath: String? = null,
-            dismissedViaEmergency: Boolean = false,
+            input: AlarmRingingCoordinator.DismissInput? = null,
+            ringStartedAt: Long? = null,
             logId: Long = -1L
         ): Boolean {
             val intent = Intent(context, AlarmForegroundService::class.java).apply {
                 this.action = action
                 putExtra(AlarmScheduler.EXTRA_ALARM_ID, alarmId)
                 if (!photoPath.isNullOrBlank()) putExtra(EXTRA_PHOTO_PATH, photoPath)
-                if (dismissedViaEmergency) putExtra(EXTRA_EMERGENCY_DISMISS, true)
+                if (input != null) putExtra(EXTRA_DISMISS_INPUT, input.name)
+                if (ringStartedAt != null) putExtra(EXTRA_RING, ringStartedAt)
                 if (logId > 0L) putExtra(EXTRA_LOG_ID, logId)
             }
             return if (action == ACTION_TRIGGER_ALARM) {

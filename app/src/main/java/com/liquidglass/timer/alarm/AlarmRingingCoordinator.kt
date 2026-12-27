@@ -8,14 +8,14 @@ package com.liquidglass.timer.alarm
  * - Smart overlapping alarm queue with deadline & unattended-timeout preemption
  * - Atomic A -> B alarm handoff (never dropping activeRinging to null when another alarm waits)
  * - Real-time deadline escalation while an alarm is still ringing
- * - Auto-timeout policy (1x automatic snooze when available, else missed-alarm log & notification)
+ * - One automatic snooze, then a missed event or a mandatory final ring with retries
  * - Camera capture watchdog so activity death mid-capture never leaves a stuck silent alarm
  */
 class AlarmRingingCoordinator(
     private val autoSilenceTimeoutMs: Long = DEFAULT_AUTO_SILENCE_TIMEOUT_MS,
     private val unattendedPreemptMs: Long = DEFAULT_UNATTENDED_PREEMPT_MS,
     private val captureWatchdogMs: Long = DEFAULT_CAPTURE_WATCHDOG_MS,
-    private val deadlineToleranceMs: Long = DEFAULT_DEADLINE_TOLERANCE_MS,
+    private val zoneId: java.time.ZoneId = java.time.ZoneId.systemDefault(),
     private val repeatMinRescheduleGapMs: Long = DEFAULT_REPEAT_RESCHEDULE_GAP_MS
 ) {
 
@@ -26,10 +26,11 @@ class AlarmRingingCoordinator(
         val originallyFiredAtMillis: Long
     )
 
+    enum class DismissInput { SLIDE, MISSION, EMERGENCY }
+
     enum class DismissReason {
         USER,
         AUTO_TIMEOUT,
-        PREEMPTED_MISSED,
         EXTERNAL_CANCEL,
         CAPTURE_WATCHDOG
     }
@@ -55,8 +56,7 @@ class AlarmRingingCoordinator(
 
         data class ScheduleSnooze(
             val alarmId: Long,
-            val snoozeTriggerMillis: Long,
-            val isDeadlineTrigger: Boolean
+            val snoozeTriggerMillis: Long
         ) : Effect
 
         data class PostSnoozeNotification(
@@ -98,8 +98,8 @@ class AlarmRingingCoordinator(
     var active: ActiveRingingAlarm? = null
         private set
 
-    var isCapturingDismiss: Boolean = false
-        private set
+    private var captureInput: DismissInput? = null
+    val isCapturingDismiss: Boolean get() = captureInput != null
 
     private var lastMissionInteractionMillis: Long? = null
     private val pendingQueue = ArrayDeque<PendingAlarmTrigger>()
@@ -126,16 +126,13 @@ class AlarmRingingCoordinator(
             return if (active == null) listOf(Effect.ClearActiveAndStopService) else emptyList()
         }
 
+        val primary = if (isSnooze) loaded.firstTriggeredEpochMillis else loaded.scheduledTriggerEpochMillis
+        val scheduled = primary?.takeIf { it <= nowMillis } ?: nowMillis
         val current = active
         if (current != null) {
             // 1. Same alarm triggered again: escalate to deadline if flagged, else ignore duplicate
             if (loaded.id == current.alarm.id && isTest == current.isTestSimulation) {
-                if (isDeadlineFlag && !current.isDeadlineReached) {
-                    val escalated = current.copy(isDeadlineReached = true)
-                    active = escalated
-                    return listOf(Effect.UpdateRinging(escalated))
-                }
-                return emptyList()
+                return if (isDeadlineFlag) onDeadlineReachedTick(alarmId, nowMillis) else emptyList()
             }
 
             // 2. Test simulation must never interrupt a real ringing alarm
@@ -147,40 +144,39 @@ class AlarmRingingCoordinator(
             if (!isTest && current.isTestSimulation) {
                 val effects = mutableListOf<Effect>(Effect.CancelTimers, Effect.SilenceAudioAndVibration)
                 active = null
-                isCapturingDismiss = false
+                captureInput = null
                 lastMissionInteractionMillis = null
                 effects += activateAlarm(
                     alarm = loaded,
                     isSnooze = isSnooze,
                     isDeadlineFlag = isDeadlineFlag,
                     isTest = false,
-                    originallyFiredAtMillis = nowMillis,
+                    originallyFiredAtMillis = scheduled,
                     nowMillis = nowMillis
                 )
                 return effects
             }
 
             // 4. Real alarm B arrived while real alarm A is still active
-            val incomingIsDeadline = isDeadlineFlag || (
-                loaded.deadlineEnabled &&
-                    loaded.activeDeadlineEpochMillis != null &&
-                    nowMillis >= loaded.activeDeadlineEpochMillis - deadlineToleranceMs
-                )
+            val limit = loaded.activeDeadlineEpochMillis
+                ?: AlarmScheduleCalculator.deadlineEpoch(loaded, scheduled, zoneId)
+            val incomingIsDeadline = isDeadlineFlag || (limit != null && nowMillis >= limit)
             val lastActivity = maxOf(current.triggeredAtMillis, lastMissionInteractionMillis ?: 0L)
             val currentIsUnattended = !isCapturingDismiss && (nowMillis - lastActivity >= unattendedPreemptMs)
             val shouldPreempt = !isCapturingDismiss && (
-                (incomingIsDeadline && !current.isDeadlineReached) || currentIsUnattended
+                !current.isDeadlineReached && (incomingIsDeadline || currentIsUnattended)
                 )
 
             if (shouldPreempt) {
                 val effects = mutableListOf<Effect>()
+                pendingQueue.removeAll { it.alarmId == loaded.id }
                 effects += resolveCurrentForPreemption(current, nowMillis, lookupAlarm)
                 effects += activateAlarm(
                     alarm = loaded,
                     isSnooze = isSnooze,
                     isDeadlineFlag = isDeadlineFlag,
                     isTest = false,
-                    originallyFiredAtMillis = nowMillis,
+                    originallyFiredAtMillis = scheduled,
                     nowMillis = nowMillis
                 )
                 return effects
@@ -201,9 +197,13 @@ class AlarmRingingCoordinator(
                         alarmId = loaded.id,
                         isSnooze = isSnooze,
                         isDeadlineFlag = isDeadlineFlag,
-                        originallyFiredAtMillis = nowMillis
+                        originallyFiredAtMillis = scheduled
                     )
                 )
+                if (loaded.missionType.requiresMissionUi) {
+                    // A queued mission is already in progress, even before it gets the screen.
+                    effects += Effect.PersistRuntimeState(loaded.id, null, loaded.snoozeUsedCount, limit, scheduled)
+                }
                 // Safeguard next repeating trigger right away in case OS kills process while queued
                 if (loaded.isRepeating && loaded.enabled && !isSnooze) {
                     effects += Effect.ScheduleRepeatingPrimary(
@@ -223,7 +223,7 @@ class AlarmRingingCoordinator(
             isSnooze = isSnooze,
             isDeadlineFlag = isDeadlineFlag,
             isTest = isTest,
-            originallyFiredAtMillis = nowMillis,
+            originallyFiredAtMillis = scheduled,
             nowMillis = nowMillis
         )
     }
@@ -240,16 +240,21 @@ class AlarmRingingCoordinator(
             return emptyList()
         }
         val deadline = current.alarm.activeDeadlineEpochMillis ?: return emptyList()
-        if (nowMillis < deadline - deadlineToleranceMs) return emptyList()
-        val escalated = current.copy(isDeadlineReached = true)
+        if (nowMillis < deadline || isCapturingDismiss) return emptyList()
+        val escalated = current.copy(isDeadlineReached = true, missionQuietUntilEpochMillis = null)
         active = escalated
-        return listOf(Effect.UpdateRinging(escalated))
+        // The final ring gets a fresh 15 minutes, even when a previous timer expires at the limit.
+        return listOf(Effect.UpdateRinging(escalated), Effect.ArmAutoSilence(alarmId, autoSilenceTimeoutMs))
     }
 
-    fun onSilenceForCapture(alarmId: Long): List<Effect> {
+    fun onSilenceForCapture(alarmId: Long, input: DismissInput = DismissInput.SLIDE): List<Effect> {
         val current = active ?: return emptyList()
-        if (alarmId != -1L && current.alarm.id != alarmId) return emptyList()
-        isCapturingDismiss = true
+        if (alarmId != current.alarm.id || isCapturingDismiss) return emptyList()
+        when (input) {
+            DismissInput.SLIDE -> if (current.isMissionRequiredNow) return emptyList()
+            DismissInput.MISSION, DismissInput.EMERGENCY -> if (!current.isMissionRequiredNow) return emptyList()
+        }
+        captureInput = input
         return listOf(
             Effect.SilenceAudioAndVibration,
             Effect.ArmCaptureWatchdog(current.alarm.id, captureWatchdogMs)
@@ -267,7 +272,6 @@ class AlarmRingingCoordinator(
             alarmId = alarmId,
             nowMillis = nowMillis,
             photoPath = null,
-            dismissedViaEmergency = false,
             providedLogId = -1L,
             reason = DismissReason.CAPTURE_WATCHDOG,
             lookupAlarm = lookupAlarm
@@ -278,33 +282,26 @@ class AlarmRingingCoordinator(
         alarmId: Long,
         nowMillis: Long,
         photoPath: String? = null,
-        dismissedViaEmergency: Boolean = false,
         providedLogId: Long = -1L,
         reason: DismissReason = DismissReason.USER,
         lookupAlarm: (Long) -> AlarmItem?
     ): List<Effect> {
-        val current = active
-        if (current == null) {
-            pendingQueue.removeAll { it.alarmId == alarmId }
-            return listOf(Effect.ClearActiveAndStopService)
-        }
-
-        // If targeting a queued (non-active) alarm, remove from queue and refresh badge
-        if (alarmId != -1L && alarmId != current.alarm.id) {
-            val removed = pendingQueue.removeAll { it.alarmId == alarmId }
-            return if (removed) {
-                val updated = current.copy(queuedCount = pendingQueue.size)
-                active = updated
-                listOf(Effect.UpdateRinging(updated))
-            } else {
-                emptyList()
+        val current = active ?: return listOf(Effect.ClearActiveAndStopService)
+        if (alarmId != current.alarm.id) return emptyList()
+        if (reason == DismissReason.CAPTURE_WATCHDOG && !isCapturingDismiss) return emptyList()
+        if (current.isMissionRequiredNow) {
+            when (reason) {
+                DismissReason.USER, DismissReason.CAPTURE_WATCHDOG ->
+                    if (captureInput != DismissInput.MISSION && captureInput != DismissInput.EMERGENCY) return emptyList()
+                DismissReason.EXTERNAL_CANCEL -> if (!current.isTestSimulation) return emptyList()
+                DismissReason.AUTO_TIMEOUT -> if (!current.isTestSimulation && current.alarm.deadlineEnabled) return emptyList()
             }
         }
 
         val effects = mutableListOf<Effect>(Effect.CancelTimers, Effect.SilenceAudioAndVibration)
         val latestAlarm = lookupAlarm(current.alarm.id) ?: current.alarm
         val wasTest = current.isTestSimulation
-        val isMissed = reason == DismissReason.AUTO_TIMEOUT || reason == DismissReason.PREEMPTED_MISSED
+        val isMissed = reason == DismissReason.AUTO_TIMEOUT
 
         if (reason != DismissReason.EXTERNAL_CANCEL) {
             val scheduledMs = current.episodeFirstTriggeredMillis
@@ -314,7 +311,7 @@ class AlarmRingingCoordinator(
                 scheduledTimeMillis = scheduledMs,
                 dismissedTimeMillis = nowMillis,
                 snoozeCount = snoozeCount,
-                dismissedViaEmergency = dismissedViaEmergency,
+                dismissedViaEmergency = captureInput == DismissInput.EMERGENCY,
                 isTestSimulation = wasTest,
                 missedByTimeout = isMissed,
                 photoPath = photoPath?.takeIf { it.isNotBlank() },
@@ -338,7 +335,7 @@ class AlarmRingingCoordinator(
         }
 
         active = null
-        isCapturingDismiss = false
+        captureInput = null
         lastMissionInteractionMillis = null
 
         effects += promoteNextPendingOrStop(nowMillis, lookupAlarm)
@@ -352,30 +349,24 @@ class AlarmRingingCoordinator(
     ): List<Effect> {
         val current = active ?: return emptyList()
         if (alarmId != -1L && alarmId != current.alarm.id) return emptyList()
-        if (!current.canSnooze) return emptyList()
+        if (isCapturingDismiss || !current.canSnooze) return emptyList()
+        val deadline = current.alarm.activeDeadlineEpochMillis
+        if (!current.isTestSimulation && deadline != null && nowMillis >= deadline) {
+            return onDeadlineReachedTick(current.alarm.id, nowMillis)
+        }
 
         val effects = mutableListOf<Effect>(Effect.CancelTimers, Effect.SilenceAudioAndVibration)
         if (current.isTestSimulation) {
             active = null
-            isCapturingDismiss = false
+            captureInput = null
             lastMissionInteractionMillis = null
             effects += promoteNextPendingOrStop(nowMillis, lookupAlarm)
             return effects
         }
 
-        val latestAlarm = lookupAlarm(current.alarm.id) ?: current.alarm
-        if (latestAlarm.snoozeMinutes <= 0) {
-            return onDismiss(
-                alarmId = current.alarm.id,
-                nowMillis = nowMillis,
-                reason = DismissReason.USER,
-                lookupAlarm = lookupAlarm
-            )
-        }
-
-        effects += applySnoozeToAlarm(latestAlarm, nowMillis)
+        effects += applySnoozeToAlarm(current.alarm, nowMillis)
         active = null
-        isCapturingDismiss = false
+        captureInput = null
         lastMissionInteractionMillis = null
 
         effects += promoteNextPendingOrStop(nowMillis, lookupAlarm)
@@ -399,12 +390,24 @@ class AlarmRingingCoordinator(
             )
         }
 
-        // Recommended policy: auto-snooze at most once (prevents infinite ringing on unlimited snooze)
-        val latestSnoozeUsed = (lookupAlarm(alarmId) ?: current.alarm).snoozeUsedCount
-        if (!current.isTestSimulation && current.canSnooze && latestSnoozeUsed < MAX_AUTO_SNOOZES_PER_EPISODE) {
-            return onSnooze(alarmId = alarmId, nowMillis = nowMillis, lookupAlarm = lookupAlarm)
+        val alarm = current.alarm
+        val limit = alarm.activeDeadlineEpochMillis
+        if (!current.isTestSimulation) {
+            if (limit != null && !current.isDeadlineReached && nowMillis >= limit) {
+                return onDeadlineReachedTick(alarmId, nowMillis)
+            }
+            if (current.canSnooze && alarm.snoozeUsedCount < MAX_AUTO_SNOOZES_PER_EPISODE) {
+                return onSnooze(alarmId = alarmId, nowMillis = nowMillis, lookupAlarm = lookupAlarm)
+            }
+            if (limit != null) {
+                val effects = mutableListOf<Effect>(Effect.CancelTimers, Effect.SilenceAudioAndVibration)
+                effects += waitForDeadlineOrRetry(alarm, nowMillis)
+                active = null
+                lastMissionInteractionMillis = null
+                effects += promoteNextPendingOrStop(nowMillis, lookupAlarm)
+                return effects
+            }
         }
-
         return onDismiss(
             alarmId = alarmId,
             nowMillis = nowMillis,
@@ -428,6 +431,7 @@ class AlarmRingingCoordinator(
                 lookupAlarm = lookupAlarm
             )
         }
+        if (lookupAlarm(alarmId)?.hasMissionInProgress == true) return emptyList()
         val removed = pendingQueue.removeAll { it.alarmId == alarmId }
         return if (removed && current != null) {
             val updated = current.copy(queuedCount = pendingQueue.size)
@@ -440,7 +444,7 @@ class AlarmRingingCoordinator(
 
     fun clearAll() {
         active = null
-        isCapturingDismiss = false
+        captureInput = null
         lastMissionInteractionMillis = null
         pendingQueue.clear()
     }
@@ -453,12 +457,13 @@ class AlarmRingingCoordinator(
         val effects = mutableListOf<Effect>(Effect.CancelTimers, Effect.SilenceAudioAndVibration)
         val latestAlarm = lookupAlarm(current.alarm.id) ?: current.alarm
 
-        if (!current.isTestSimulation &&
-            current.canSnooze &&
-            latestAlarm.snoozeMinutes > 0 &&
-            latestAlarm.snoozeUsedCount < MAX_AUTO_SNOOZES_PER_EPISODE
+        val deadline = current.alarm.activeDeadlineEpochMillis
+        if (current.canSnooze && current.alarm.snoozeUsedCount < MAX_AUTO_SNOOZES_PER_EPISODE &&
+            (deadline == null || nowMillis < deadline)
         ) {
-            effects += applySnoozeToAlarm(latestAlarm, nowMillis)
+            effects += applySnoozeToAlarm(current.alarm, nowMillis)
+        } else if (deadline != null) {
+            effects += waitForDeadlineOrRetry(current.alarm, nowMillis)
         } else {
             effects += Effect.RecordWakeLog(
                 alarm = latestAlarm,
@@ -481,37 +486,30 @@ class AlarmRingingCoordinator(
         }
 
         active = null
-        isCapturingDismiss = false
+        captureInput = null
         lastMissionInteractionMillis = null
         return effects
     }
 
     private fun applySnoozeToAlarm(alarm: AlarmItem, nowMillis: Long): List<Effect> {
-        val (snoozeTriggerMillis, willHitDeadline) = AlarmScheduleCalculator.computeSnoozeTrigger(
-            nowMillis = nowMillis,
-            snoozeMinutes = alarm.snoozeMinutes,
-            deadlineEnabled = alarm.deadlineEnabled,
-            activeDeadlineEpochMillis = alarm.activeDeadlineEpochMillis
+        val (trigger, _) = AlarmScheduleCalculator.computeSnoozeTrigger(
+            nowMillis, alarm.snoozeMinutes, alarm.deadlineEnabled, alarm.activeDeadlineEpochMillis
         )
-        val nextSnoozeUsed = alarm.snoozeUsedCount + 1
+        return scheduleFollowUp(alarm, trigger, alarm.snoozeUsedCount + 1)
+    }
+
+    private fun waitForDeadlineOrRetry(alarm: AlarmItem, nowMillis: Long): List<Effect> {
+        val limit = requireNotNull(alarm.activeDeadlineEpochMillis)
+        val at = if (nowMillis < limit) limit else nowMillis + RETRY_PAUSE_MS
+        return scheduleFollowUp(alarm, at, alarm.snoozeUsedCount)
+    }
+
+    private fun scheduleFollowUp(alarm: AlarmItem, at: Long, count: Int): List<Effect> {
+        val deadline = alarm.activeDeadlineEpochMillis
         return listOf(
-            Effect.PersistRuntimeState(
-                alarmId = alarm.id,
-                snoozeUntilEpochMillis = snoozeTriggerMillis,
-                snoozeUsedCount = nextSnoozeUsed,
-                activeDeadlineEpochMillis = alarm.activeDeadlineEpochMillis,
-                firstTriggeredEpochMillis = null,
-                preserveFirstTriggered = true
-            ),
-            Effect.ScheduleSnooze(
-                alarmId = alarm.id,
-                snoozeTriggerMillis = snoozeTriggerMillis,
-                isDeadlineTrigger = willHitDeadline
-            ),
-            Effect.PostSnoozeNotification(
-                alarmId = alarm.id,
-                snoozeTriggerMillis = snoozeTriggerMillis
-            )
+            Effect.PersistRuntimeState(alarm.id, at, count, deadline, alarm.firstTriggeredEpochMillis),
+            Effect.ScheduleSnooze(alarm.id, at),
+            Effect.PostSnoozeNotification(alarm.id, at)
         )
     }
 
@@ -580,10 +578,10 @@ class AlarmRingingCoordinator(
             alarm
         } else {
             effects += Effect.CancelSnoozeNotification(alarm.id)
-            val deadlineEpoch = when {
-                !alarm.deadlineEnabled -> null
-                isSnooze && alarm.activeDeadlineEpochMillis != null -> alarm.activeDeadlineEpochMillis
-                else -> originallyFiredAtMillis + (alarm.deadlineOffsetMinutes * 60_000L)
+            val deadlineEpoch = if (alarm.deadlineEnabled && isSnooze && alarm.activeDeadlineEpochMillis != null) {
+                alarm.activeDeadlineEpochMillis
+            } else {
+                AlarmScheduleCalculator.deadlineEpoch(alarm, originallyFiredAtMillis, zoneId)
             }
             val firstTriggered = if (isSnooze) {
                 alarm.firstTriggeredEpochMillis ?: originallyFiredAtMillis
@@ -612,11 +610,8 @@ class AlarmRingingCoordinator(
             )
         }
 
-        val deadlineReached = isDeadlineFlag || (
-            effectiveAlarm.deadlineEnabled &&
-                effectiveAlarm.activeDeadlineEpochMillis != null &&
-                nowMillis >= effectiveAlarm.activeDeadlineEpochMillis - deadlineToleranceMs
-            )
+        val deadlineReached = effectiveAlarm.deadlineEnabled &&
+            (isDeadlineFlag || (effectiveAlarm.activeDeadlineEpochMillis?.let { nowMillis >= it } == true))
 
         val episodeStart = if (isTest) nowMillis else (effectiveAlarm.firstTriggeredEpochMillis ?: originallyFiredAtMillis)
         val ringing = ActiveRingingAlarm(
@@ -630,7 +625,7 @@ class AlarmRingingCoordinator(
             queuedCount = pendingQueue.size
         )
         active = ringing
-        isCapturingDismiss = false
+        captureInput = null
         lastMissionInteractionMillis = null
 
         effects += Effect.StartRinging(active = ringing, launchActivity = true)
@@ -648,7 +643,7 @@ class AlarmRingingCoordinator(
         const val DEFAULT_AUTO_SILENCE_TIMEOUT_MS = 15 * 60_000L
         const val DEFAULT_UNATTENDED_PREEMPT_MS = 3 * 60_000L
         const val DEFAULT_CAPTURE_WATCHDOG_MS = 4_000L
-        const val DEFAULT_DEADLINE_TOLERANCE_MS = 3_000L
+        const val RETRY_PAUSE_MS = 5 * 60_000L
         const val DEFAULT_REPEAT_RESCHEDULE_GAP_MS = 61_000L
         const val MAX_AUTO_SNOOZES_PER_EPISODE = 1
     }

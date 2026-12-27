@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.liquidglass.timer.alarm.AlarmRingingCoordinator.DismissInput
 import com.liquidglass.timer.data.TimerRepository
 import com.liquidglass.timer.model.LiquidThemePalette
 import com.liquidglass.timer.rear.RearDisplayController
@@ -99,7 +100,7 @@ import kotlin.math.roundToInt
 
 /**
  * Full-screen lockscreen-capable ringing UI built with GlassomUI 4.0.0 [GlassomBackdrop]:
- * - Pre-deadline simple snooze / slide dismiss
+ * - Mission required for every dismissal except the explicit emergency hold
  * - Wake-Up Missions (NFC / Walk / Shake / Math / Memory) + 20s quiet window
  * - Automatic front-camera wake-up verification capture on dismissal (saved to Alarm Wake Log)
  */
@@ -167,19 +168,13 @@ class AlarmRingingActivity : ComponentActivity() {
                                     alarmId = active.alarm.id
                                 )
                             },
-                            onDismiss = { viaEmergency ->
-                                dismissWithWakePhoto(active.alarm.id, viaEmergency)
-                            },
+                            onDismiss = { input -> dismissWithWakePhoto(active, input) },
                             onSnooze = {
-                                val sent = AlarmForegroundService.sendAction(
+                                AlarmForegroundService.sendAction(
                                     context = this,
                                     action = AlarmForegroundService.ACTION_SNOOZE,
                                     alarmId = active.alarm.id
                                 )
-                                if (!sent) {
-                                    AlarmRepository.setActiveRinging(null)
-                                    finish()
-                                }
                             }
                         )
                     }
@@ -188,18 +183,27 @@ class AlarmRingingActivity : ComponentActivity() {
         }
     }
 
-    private fun dismissWithWakePhoto(alarmId: Long, viaEmergency: Boolean) {
+    private fun dismissWithWakePhoto(active: ActiveRingingAlarm, input: DismissInput) {
+        val alarmId = active.alarm.id
+        if (AlarmRepository.activeRinging.value?.triggeredAtMillis != active.triggeredAtMillis) return
         if (isCapturingWakePhoto && capturingAlarmId == alarmId) return
         isCapturingWakePhoto = true
         capturingAlarmId = alarmId
 
         val appContext = applicationContext
         // Immediately mute sound & stop vibration while capturing the foreground wake-up photo
-        AlarmForegroundService.sendAction(
+        val started = AlarmForegroundService.sendAction(
             context = appContext,
             action = AlarmForegroundService.ACTION_SILENCE_FOR_CAPTURE,
-            alarmId = alarmId
+            alarmId = alarmId,
+            input = input,
+            ringStartedAt = active.triggeredAtMillis
         )
+        if (!started) {
+            isCapturingWakePhoto = false
+            capturingAlarmId = -1L
+            return
+        }
 
         // Use an activity-independent scope so dismissal ALWAYS completes even if this activity is destroyed mid-capture
         captureDismissScope.launch {
@@ -213,20 +217,17 @@ class AlarmRingingActivity : ComponentActivity() {
                 }
             } catch (_: Exception) {
             } finally {
-                val sent = AlarmForegroundService.sendAction(
+                AlarmForegroundService.sendAction(
                     context = appContext,
                     action = AlarmForegroundService.ACTION_DISMISS,
                     alarmId = alarmId,
                     photoPath = photoPath,
-                    dismissedViaEmergency = viaEmergency,
+                    ringStartedAt = active.triggeredAtMillis,
                     logId = logId
                 )
                 if (capturingAlarmId == alarmId) {
                     isCapturingWakePhoto = false
                     capturingAlarmId = -1L
-                }
-                if (!sent) {
-                    AlarmRepository.setActiveRinging(null)
                 }
             }
         }
@@ -235,22 +236,13 @@ class AlarmRingingActivity : ComponentActivity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
             val active = AlarmRepository.activeRinging.value
-            if (active != null && !isCapturingWakePhoto) {
-                if (active.canSnooze) {
-                    val sent = AlarmForegroundService.sendAction(
-                        this,
-                        AlarmForegroundService.ACTION_SNOOZE,
-                        active.alarm.id
-                    )
-                    if (!sent) {
-                        AlarmRepository.setActiveRinging(null)
-                        finish()
-                    }
-                    return true
-                } else if (!active.isMissionRequiredNow) {
-                    dismissWithWakePhoto(active.alarm.id, viaEmergency = false)
-                    return true
+            if (active != null) {
+                if (!isCapturingWakePhoto && active.canSnooze) {
+                    AlarmForegroundService.sendAction(this, AlarmForegroundService.ACTION_SNOOZE, active.alarm.id)
+                } else if (!isCapturingWakePhoto && !active.isMissionRequiredNow) {
+                    dismissWithWakePhoto(active, DismissInput.SLIDE)
                 }
+                return true
             }
         }
         return super.onKeyDown(keyCode, event)
@@ -269,7 +261,7 @@ private fun AlarmRingingScreen(
     glassOpacity: Int,
     isCapturingWakePhoto: Boolean,
     onMissionUserActive: () -> Unit,
-    onDismiss: (viaEmergency: Boolean) -> Unit,
+    onDismiss: (DismissInput) -> Unit,
     onSnooze: () -> Unit
 ) {
     val spec = remember(themePalette) { themePalette.toGlassomThemeSpec() }
@@ -278,11 +270,15 @@ private fun AlarmRingingScreen(
     val alarm = ringing.alarm
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(ringing.missionQuietUntilEpochMillis) {
-        while (ringing.missionQuietUntilEpochMillis != null) {
+    LaunchedEffect(ringing.triggeredAtMillis, ringing.missionQuietUntilEpochMillis, ringing.canSnooze) {
+        val clampAt = alarm.activeDeadlineEpochMillis?.minus(alarm.snoozeMinutes * 60_000L)
+        while (true) {
             nowMs = System.currentTimeMillis()
-            if (nowMs >= ringing.missionQuietUntilEpochMillis) break
-            delay(500L)
+            when {
+                (ringing.missionQuietUntilEpochMillis ?: 0L) > nowMs -> delay(500L)
+                ringing.canSnooze && clampAt != null && clampAt > nowMs -> delay(clampAt - nowMs)
+                else -> break
+            }
         }
     }
 
@@ -320,9 +316,10 @@ private fun AlarmRingingScreen(
             ) {
                 val badgeTitle = when {
                     isCapturingWakePhoto -> "기상 기록 · 전면 카메라 촬영 중..."
-                    ringing.isTestSimulation && ringing.isDeadlineReached -> "미션 체험 (데드라인 모드)"
+                    ringing.isTestSimulation && ringing.isDeadlineReached -> "기상 마감 체험"
                     ringing.isTestSimulation -> "알람 체험 모드"
-                    ringing.isDeadlineReached -> "데드라인 도달 · 기상 미션 필수"
+                    ringing.isDeadlineReached -> "기상 마감 도달 · 미션 필수"
+                    alarm.deadlineEnabled -> "기상 마감 ${alarm.formattedDeadlineClock}"
                     ringing.isFromSnooze -> "엄똑딱 · 다시 알림 (스누즈 ${alarm.snoozeUsedCount}회)"
                     else -> "엄똑딱 알람"
                 }
@@ -395,29 +392,29 @@ private fun AlarmRingingScreen(
                             alarm = alarm,
                             isTestSimulation = ringing.isTestSimulation,
                             onUserActive = onMissionUserActive,
-                            onMissionCompleted = { onDismiss(false) }
+                            onMissionCompleted = { onDismiss(DismissInput.MISSION) }
                         )
                         AlarmMissionType.WALK_STEPS -> WalkStepsMissionPanel(
                             targetSteps = alarm.missionTargetCount,
                             isTestSimulation = ringing.isTestSimulation,
                             onUserActive = onMissionUserActive,
-                            onMissionCompleted = { onDismiss(false) }
+                            onMissionCompleted = { onDismiss(DismissInput.MISSION) }
                         )
                         AlarmMissionType.SHAKE -> ShakeMissionPanel(
                             targetShakes = alarm.missionTargetCount,
                             isTestSimulation = ringing.isTestSimulation,
                             onUserActive = onMissionUserActive,
-                            onMissionCompleted = { onDismiss(false) }
+                            onMissionCompleted = { onDismiss(DismissInput.MISSION) }
                         )
                         AlarmMissionType.MATH -> MathMissionPanel(
                             alarm = alarm,
                             onUserActive = onMissionUserActive,
-                            onMissionCompleted = { onDismiss(false) }
+                            onMissionCompleted = { onDismiss(DismissInput.MISSION) }
                         )
                         AlarmMissionType.MEMORY -> MemoryMissionPanel(
                             alarm = alarm,
                             onUserActive = onMissionUserActive,
-                            onMissionCompleted = { onDismiss(false) }
+                            onMissionCompleted = { onDismiss(DismissInput.MISSION) }
                         )
                         AlarmMissionType.SLIDE -> Unit
                     }
@@ -458,12 +455,7 @@ private fun AlarmRingingScreen(
                         )
                     }
                     Spacer(modifier = Modifier.height(10.dp))
-                    val sub = if (alarm.deadlineEnabled && alarm.missionType.requiresMissionUi) {
-                        "${alarm.formattedDeadlineClock} 데드라인 시 [${alarm.missionType.shortLabel}] 미션"
-                    } else {
-                        alarm.alertSummary
-                    }
-                    GlassomBadge(text = sub, tone = GlassomBadgeTone.Neutral)
+                    GlassomBadge(text = alarm.alertSummary, tone = GlassomBadgeTone.Neutral)
                 }
             }
 
@@ -477,7 +469,7 @@ private fun AlarmRingingScreen(
                     if (ringing.canSnooze) {
                         val leftLabel = ringing.remainingSnoozes?.let { " (남은 ${it}회)" } ?: ""
                         GlassomButton(
-                            text = "${alarm.snoozeMinutes}분 뒤 다시 알림$leftLabel",
+                            text = "${ringing.snoozeActionLabel(nowMs)}$leftLabel",
                             onClick = {
                                 view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                                 onSnooze()
@@ -499,13 +491,13 @@ private fun AlarmRingingScreen(
 
                     if (ringing.isMissionRequiredNow) {
                         EmergencyBypassHoldButton(
-                            onEmergencyDismiss = { onDismiss(true) }
+                            onEmergencyDismiss = { onDismiss(DismissInput.EMERGENCY) }
                         )
                     } else {
                         SlideToDismissBar(
                             onDismiss = {
                                 view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                                onDismiss(false)
+                                onDismiss(DismissInput.SLIDE)
                             }
                         )
                     }

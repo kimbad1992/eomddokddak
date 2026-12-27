@@ -20,6 +20,9 @@ object AlarmScheduler {
     const val EXTRA_IS_SNOOZE = "extra_is_snooze"
     const val EXTRA_IS_DEADLINE = "extra_is_deadline"
     const val EXTRA_IS_TEST = "extra_is_test"
+    const val EXTRA_TRIGGER_KIND = "trigger_kind"
+    const val EXTRA_EXPECTED_AT = "scheduled_at"
+    const val EXTRA_RESUME_EPISODE = "resume_episode"
 
     fun schedulePrimary(
         context: Context,
@@ -38,53 +41,75 @@ object AlarmScheduler {
             ZonedDateTime.now()
         }
         val triggerAt = AlarmScheduleCalculator.computeNextTriggerMillis(cleanAlarm, referenceNow)
-        scheduleExact(
-            context = context,
-            triggerAtMillis = triggerAt,
-            pendingIntent = buildAlarmPendingIntent(context, alarm.id, isSnooze = false)
-        )
-        AlarmRepository.updateScheduledTrigger(
-            alarmId = alarm.id,
-            scheduledTriggerEpochMillis = triggerAt,
-            synchronous = synchronousStore
-        )
+        installPrimary(context, alarm, triggerAt, synchronousStore)
         return triggerAt
     }
 
-    fun scheduleSnooze(
-        context: Context,
-        alarm: AlarmItem,
-        snoozeTriggerMillis: Long,
-        isDeadlineTrigger: Boolean = false
-    ) {
-        scheduleExact(
-            context = context,
-            triggerAtMillis = snoozeTriggerMillis,
-            pendingIntent = buildAlarmPendingIntent(
-                context = context,
-                alarmId = alarm.id,
-                isSnooze = true,
-                isDeadline = isDeadlineTrigger
-            )
-        )
+    private fun installPrimary(context: Context, alarm: AlarmItem, at: Long, synchronous: Boolean = true) {
+        AlarmRepository.updateScheduledTrigger(alarm.id, at, synchronous = synchronous)
+        scheduleEvent(context, alarm.id, at, AlarmTriggerKind.PRIMARY)
+        // An early reservation for the next repeat must never displace the current deadline.
+        if (!alarm.hasMissionInProgress) {
+            cancelEvent(context, alarm.id, AlarmTriggerKind.DEADLINE)
+            val deadline = AlarmScheduleCalculator.deadlineEpoch(alarm, at)
+            if (deadline != null && deadline > at) {
+                scheduleEvent(context, alarm.id, deadline, AlarmTriggerKind.DEADLINE)
+            }
+        }
     }
 
-    fun cancelSnooze(context: Context, alarmId: Long) {
-        val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
-        val pi = findExistingAlarmPendingIntent(context, alarmId, isSnooze = true) ?: return
-        alarmManager.cancel(pi)
-        pi.cancel()
+    fun scheduleEvent(context: Context, alarmId: Long, at: Long, kind: AlarmTriggerKind) {
+        val intent = Intent(context, AlarmReceiver::class.java).apply {
+            action = AlarmReceiver.ACTION_ALARM_FIRED
+            putExtra(EXTRA_ALARM_ID, alarmId)
+            putExtra(EXTRA_TRIGGER_KIND, kind.name)
+            putExtra(EXTRA_EXPECTED_AT, at)
+        }
+        val pending = PendingIntent.getBroadcast(
+            context, requestCodeFor(alarmId, kind), intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        scheduleExact(context, at, pending)
+    }
+
+    private fun cancelEvent(context: Context, alarmId: Long, kind: AlarmTriggerKind) {
+        val manager = context.getSystemService(AlarmManager::class.java) ?: return
+        val intent = Intent(context, AlarmReceiver::class.java).apply { action = AlarmReceiver.ACTION_ALARM_FIRED }
+        val pending = PendingIntent.getBroadcast(
+            context, requestCodeFor(alarmId, kind), intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        ) ?: return
+        manager.cancel(pending)
+        pending.cancel()
+    }
+
+    fun cancelWait(context: Context, alarmId: Long) {
+        cancelEvent(context, alarmId, AlarmTriggerKind.SNOOZE)
+        cancelEvent(context, alarmId, AlarmTriggerKind.RETRY)
+    }
+
+    fun cancelFollowUps(context: Context, alarmId: Long) {
+        cancelWait(context, alarmId)
+        cancelEvent(context, alarmId, AlarmTriggerKind.DEADLINE)
     }
 
     fun cancelAllForAlarm(context: Context, alarmId: Long) {
-        val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
-        findExistingAlarmPendingIntent(context, alarmId, isSnooze = false)?.let { pi ->
-            alarmManager.cancel(pi)
-            pi.cancel()
-        }
-        findExistingAlarmPendingIntent(context, alarmId, isSnooze = true)?.let { pi ->
-            alarmManager.cancel(pi)
-            pi.cancel()
+        cancelEvent(context, alarmId, AlarmTriggerKind.PRIMARY)
+        cancelFollowUps(context, alarmId)
+    }
+
+    /** Re-enter the same real episode without deleting its deadline or consuming a snooze. */
+    fun resumeMission(context: Context, alarmId: Long) {
+        AlarmRepository.initialize(context.applicationContext)
+        val alarm = AlarmRepository.getById(alarmId)?.takeIf { it.hasMissionInProgress } ?: return
+        if (AlarmRepository.activeRinging.value?.alarm?.id == alarmId) {
+            context.startActivity(Intent(context, AlarmRingingActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            })
+        } else {
+            fireAlarmImmediately(context, alarmId, isSnooze = true,
+                isDeadline = alarm.activeDeadlineEpochMillis?.let { it <= System.currentTimeMillis() } == true,
+                episode = alarm.firstTriggeredEpochMillis ?: 0L)
         }
     }
 
@@ -95,7 +120,13 @@ object AlarmScheduler {
     fun cancelSnoozeAndReschedule(context: Context, alarmId: Long) {
         val appContext = context.applicationContext
         AlarmRepository.initialize(appContext)
-        cancelSnooze(appContext, alarmId)
+        val existing = AlarmRepository.getById(alarmId) ?: return
+        if (existing.hasMissionInProgress) {
+            resumeMission(appContext, alarmId)
+            return
+        }
+        if (existing.snoozeUntilEpochMillis == null) return
+        cancelFollowUps(appContext, alarmId)
         AlarmNotificationHelper.cancelSnoozeNotification(appContext, alarmId)
 
         val alarm = AlarmRepository.updateRuntimeState(
@@ -156,16 +187,7 @@ object AlarmScheduler {
                     } else {
                         action.alarm
                     }
-                    scheduleExact(
-                        context = appContext,
-                        triggerAtMillis = action.triggerAtMillis,
-                        pendingIntent = buildAlarmPendingIntent(appContext, target.id, isSnooze = false)
-                    )
-                    AlarmRepository.updateScheduledTrigger(
-                        alarmId = target.id,
-                        scheduledTriggerEpochMillis = action.triggerAtMillis,
-                        synchronous = true
-                    )
+                    installPrimary(appContext, target, action.triggerAtMillis)
                 }
 
                 is AlarmReschedulePlanner.Action.ScheduleSnooze -> {
@@ -175,61 +197,49 @@ object AlarmScheduler {
                             snoozeUntilEpochMillis = action.snoozeAtMillis,
                             snoozeUsedCount = action.alarm.snoozeUsedCount,
                             activeDeadlineEpochMillis = action.alarm.activeDeadlineEpochMillis,
-                            preserveFirstTriggered = true,
+                            firstTriggeredEpochMillis = action.alarm.firstTriggeredEpochMillis,
                             synchronous = true
                         ) ?: action.alarm
                     } else {
                         action.alarm
                     }
-                    scheduleSnooze(
-                        context = appContext,
-                        alarm = target,
-                        snoozeTriggerMillis = action.snoozeAtMillis,
-                        isDeadlineTrigger = action.isDeadline
-                    )
+                    scheduleEvent(appContext, target.id, action.snoozeAtMillis, target.pendingKind)
+                    val limit = target.activeDeadlineEpochMillis
+                    if (limit != null && limit > action.snoozeAtMillis) {
+                        scheduleEvent(appContext, target.id, limit, AlarmTriggerKind.DEADLINE)
+                    }
                     if (action.repostSnoozeNotification) {
                         AlarmNotificationHelper.postSnoozeNotification(appContext, target, action.snoozeAtMillis)
                     }
                 }
 
                 is AlarmReschedulePlanner.Action.FireMissedWithinGrace -> {
-                    // Advance persisted schedule before firing so LOCKED_BOOT -> BOOT never double-fires
-                    if (!action.isSnooze) {
-                        if (action.alarm.isRepeating) {
-                            schedulePrimary(
-                                context = appContext,
-                                alarm = action.alarm,
-                                minTriggerAfterMillis = now + 61_000L,
-                                synchronousStore = true
-                            )
-                        } else {
-                            AlarmRepository.updateScheduledTrigger(
-                                alarmId = action.alarm.id,
-                                scheduledTriggerEpochMillis = null,
-                                synchronous = true
-                            )
-                        }
-                    } else {
+                    val alarm = action.alarm
+                    val start = alarm.firstTriggeredEpochMillis ?: action.missedAtMillis
+                    // Keep the original date when a delayed alarm is delivered after a reboot.
+                    if (alarm.missionType.requiresMissionUi) {
                         AlarmRepository.updateRuntimeState(
-                            alarmId = action.alarm.id,
-                            snoozeUntilEpochMillis = null,
-                            snoozeUsedCount = action.alarm.snoozeUsedCount,
-                            activeDeadlineEpochMillis = action.alarm.activeDeadlineEpochMillis,
-                            preserveFirstTriggered = true,
-                            synchronous = true
+                            alarm.id, null, alarm.snoozeUsedCount,
+                            alarm.activeDeadlineEpochMillis ?: AlarmScheduleCalculator.deadlineEpoch(alarm, start),
+                            firstTriggeredEpochMillis = start, synchronous = true
                         )
+                    } else if (action.isSnooze) {
+                        AlarmRepository.updateRuntimeState(alarm.id, null, alarm.snoozeUsedCount, null,
+                            preserveFirstTriggered = true, synchronous = true)
+                    } else if (alarm.isRepeating) {
+                        schedulePrimary(appContext, alarm, minTriggerAfterMillis = now + 61_000L)
+                    } else {
+                        AlarmRepository.updateScheduledTrigger(alarm.id, null, synchronous = true)
                     }
                     fireAlarmImmediately(
-                        context = appContext,
-                        alarmId = action.alarm.id,
-                        isSnooze = action.isSnooze,
-                        isDeadline = action.isDeadline
+                        appContext, alarm.id, action.isSnooze || alarm.missionType.requiresMissionUi,
+                        action.isDeadline, episode = start.takeIf { alarm.missionType.requiresMissionUi }
                     )
                 }
 
                 is AlarmReschedulePlanner.Action.MarkMissedAndReschedule -> {
                     AlarmNotificationHelper.cancelSnoozeNotification(appContext, action.alarm.id)
-                    cancelSnooze(appContext, action.alarm.id)
+                    cancelFollowUps(appContext, action.alarm.id)
                     if (action.disableOneShot) {
                         AlarmRepository.setEnabled(action.alarm.id, false, synchronous = true)
                         cancelAllForAlarm(appContext, action.alarm.id)
@@ -244,16 +254,7 @@ object AlarmScheduler {
                         ) ?: action.alarm
                         val nextAt = action.nextPrimaryTriggerMillis
                         if (nextAt != null && cleaned.enabled) {
-                            scheduleExact(
-                                context = appContext,
-                                triggerAtMillis = nextAt,
-                                pendingIntent = buildAlarmPendingIntent(appContext, cleaned.id, isSnooze = false)
-                            )
-                            AlarmRepository.updateScheduledTrigger(
-                                alarmId = cleaned.id,
-                                scheduledTriggerEpochMillis = nextAt,
-                                synchronous = true
-                            )
+                            installPrimary(appContext, cleaned, nextAt)
                         }
                     }
                     AlarmNotificationHelper.postMissedAlarmNotification(
@@ -294,7 +295,8 @@ object AlarmScheduler {
         context: Context,
         alarmId: Long,
         isSnooze: Boolean,
-        isDeadline: Boolean
+        isDeadline: Boolean,
+        episode: Long? = null
     ) {
         AlarmWakeLockHolder.acquireHandoff(context)
         val serviceIntent = Intent(context, AlarmForegroundService::class.java).apply {
@@ -302,6 +304,7 @@ object AlarmScheduler {
             putExtra(EXTRA_ALARM_ID, alarmId)
             putExtra(EXTRA_IS_SNOOZE, isSnooze)
             putExtra(EXTRA_IS_DEADLINE, isDeadline)
+            if (episode != null) putExtra(EXTRA_RESUME_EPISODE, episode)
         }
         try {
             ContextCompat.startForegroundService(context, serviceIntent)
@@ -346,46 +349,8 @@ object AlarmScheduler {
         }
     }
 
-    private fun buildAlarmPendingIntent(
-        context: Context,
-        alarmId: Long,
-        isSnooze: Boolean,
-        isDeadline: Boolean = false
-    ): PendingIntent {
-        val intent = Intent(context, AlarmReceiver::class.java).apply {
-            action = AlarmReceiver.ACTION_ALARM_FIRED
-            putExtra(EXTRA_ALARM_ID, alarmId)
-            putExtra(EXTRA_IS_SNOOZE, isSnooze)
-            putExtra(EXTRA_IS_DEADLINE, isDeadline)
-        }
-        return PendingIntent.getBroadcast(
-            context,
-            requestCodeFor(alarmId, isSnooze),
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-    }
-
-    private fun findExistingAlarmPendingIntent(
-        context: Context,
-        alarmId: Long,
-        isSnooze: Boolean
-    ): PendingIntent? {
-        val intent = Intent(context, AlarmReceiver::class.java).apply {
-            action = AlarmReceiver.ACTION_ALARM_FIRED
-        }
-        return PendingIntent.getBroadcast(
-            context,
-            requestCodeFor(alarmId, isSnooze),
-            intent,
-            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
-        )
-    }
-
-    private fun requestCodeFor(alarmId: Long, isSnooze: Boolean): Int {
-        val baseCode = (alarmId.toInt() and 0x0FFFFFFF)
-        return if (isSnooze) baseCode or 0x20000000 else baseCode
-    }
+    private fun requestCodeFor(alarmId: Long, kind: AlarmTriggerKind): Int =
+        (alarmId.toInt() and 0x0FFFFFFF) or kind.requestMask
 
     private const val REQ_SHOW_APP = 30001
 }

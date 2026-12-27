@@ -57,7 +57,8 @@ class AlarmReschedulePlannerTest {
                 minute = 55,
                 enabled = true,
                 snoozeUntilEpochMillis = twoMinAgo,
-                deadlineEnabled = true,
+                missionType = AlarmMissionType.MATH,
+                deadlineMinuteOfDay = 421,
                 activeDeadlineEpochMillis = twoMinAgo
             ),
             AlarmItem(

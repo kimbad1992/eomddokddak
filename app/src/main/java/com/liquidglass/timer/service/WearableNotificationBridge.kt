@@ -99,7 +99,7 @@ object WearableAlertPayloadBuilder {
         }
 
         val title = if (active.isDeadlineReached && active.isMissionRequiredNow) {
-            "데드라인 · $baseTitle$queueSuffix"
+            "기상 마감 · $baseTitle$queueSuffix"
         } else {
             "$baseTitle$queueSuffix"
         }
@@ -118,27 +118,31 @@ object WearableAlertPayloadBuilder {
         }
 
         val actions = buildList {
-            // Expose "알람 끄기" on wrist: dismisses immediately when allowed, or replies with a
-            // phone-mission guidance alert when deadline/mission is required (never bypasses mission).
-            add(WearableActionSpec(WearableActionKind.ALARM_DISMISS, "알람 끄기"))
+            // The dismiss action only shows guidance when a mission is required.
+            val actionTitle = if (active.isMissionRequiredNow) "폰에서 미션 수행" else "알람 끄기"
+            add(WearableActionSpec(WearableActionKind.ALARM_DISMISS, actionTitle))
             if (active.canSnooze) {
-                add(WearableActionSpec(WearableActionKind.ALARM_SNOOZE, "${alarm.snoozeMinutes}분 스누즈"))
+                add(WearableActionSpec(WearableActionKind.ALARM_SNOOZE, snoozeTitle(active)))
             }
         }
         return WearableAlertPayload(title = title, text = text, actions = actions)
     }
 
+    private fun snoozeTitle(active: ActiveRingingAlarm) =
+        if (active.snoozeHitsDeadline(System.currentTimeMillis())) "기상 마감에 알림"
+        else "${active.alarm.snoozeMinutes}분 스누즈"
+
     fun buildMissionRequiredPrompt(active: ActiveRingingAlarm): WearableAlertPayload {
         val alarm = active.alarm
         val title = if (active.isDeadlineReached) {
-            "데드라인 · 폰에서 미션 수행 필요"
+            "기상 마감 · 폰에서 미션 수행 필요"
         } else {
             "폰에서 미션 수행 필요"
         }
         val text = "${alarm.missionType.displayName} 미션을 휴대폰에서 완료해야 알람이 꺼집니다"
         val actions = buildList {
             if (active.canSnooze) {
-                add(WearableActionSpec(WearableActionKind.ALARM_SNOOZE, "${alarm.snoozeMinutes}분 스누즈"))
+                add(WearableActionSpec(WearableActionKind.ALARM_SNOOZE, snoozeTitle(active)))
             }
         }
         return WearableAlertPayload(title = title, text = text, actions = actions)
@@ -152,10 +156,10 @@ object WearableAlertPayloadBuilder {
         val baseTitle = alarm.label.ifBlank { "엄똑딱 알람" }
         val snoozeClock = AlarmScheduleCalculator.formatClockFromEpoch(snoozeAtMillis, zoneId)
         return WearableAlertPayload(
-            title = "$baseTitle · 스누즈",
+            title = "$baseTitle · ${alarm.pendingLabel}",
             text = "${snoozeClock}에 다시 울립니다",
             actions = listOf(
-                WearableActionSpec(WearableActionKind.ALARM_CANCEL_SNOOZE, "스누즈 해제")
+                WearableActionSpec(WearableActionKind.ALARM_CANCEL_SNOOZE, if (alarm.hasMissionInProgress) "폰에서 미션 수행" else "스누즈 해제")
             )
         )
     }

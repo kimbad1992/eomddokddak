@@ -192,7 +192,7 @@ fun AlarmEditorSheet(
     var nfcTagUid by remember(base.id, openSession) { mutableStateOf(base.nfcTagUid) }
     var nfcTagName by remember(base.id, openSession) { mutableStateOf(base.nfcTagName) }
     var deadlineEnabled by remember(base.id, openSession) { mutableStateOf(base.deadlineEnabled) }
-    var deadlineOffsetMinutes by remember(base.id, openSession) { mutableIntStateOf(base.deadlineOffsetMinutes) }
+    var deadlineMinute by remember(base.id, openSession) { mutableStateOf(base.deadlineMinuteOfDay) }
     var lastSampledBucket by remember(base.id, openSession) { mutableIntStateOf(base.vibrationIntensity / 10) }
 
     LaunchedEffect(externalCustomTimings, externalNfcSelection) {
@@ -303,13 +303,10 @@ fun AlarmEditorSheet(
         }
     }
 
-    val previewDeadlineClock = remember(hour, minute, deadlineOffsetMinutes) {
-        base.copy(
-            hour = hour,
-            minute = minute,
-            deadlineOffsetMinutes = deadlineOffsetMinutes
-        ).formattedDeadlineClock
-    }
+    val chosenDeadline = deadlineMinute ?: (hour * 60 + minute + AlarmItem.DEFAULT_DEADLINE_DELAY_MINUTES) % 1440
+    val previewDeadlineClock = base.copy(
+        hour = hour, minute = minute, deadlineMinuteOfDay = chosenDeadline
+    ).formattedDeadlineClock
 
     val timeConflict = remember(base.id, hour, minute, repeatDays, existingAlarms) {
         AlarmConflictDetector.findTimeConflict(
@@ -353,7 +350,7 @@ fun AlarmEditorSheet(
     }
 
     val missionSummary = if (missionType.requiresMissionUi) {
-        if (deadlineEnabled) "${draftSnapshot.missionSummary} · 마감 $previewDeadlineClock" else draftSnapshot.missionSummary
+        if (deadlineEnabled) "${draftSnapshot.missionSummary} · 기상 마감 $previewDeadlineClock" else draftSnapshot.missionSummary
     } else {
         missionType.shortLabel
     }
@@ -506,8 +503,7 @@ fun AlarmEditorSheet(
                                     maxSnoozeCount = maxSnoozeCount,
                                     snoozeUsedCount = 0,
                                     snoozeUntilEpochMillis = null,
-                                    deadlineEnabled = deadlineEnabled && missionType.requiresMissionUi,
-                                    deadlineOffsetMinutes = deadlineOffsetMinutes,
+                                    deadlineMinuteOfDay = chosenDeadline.takeIf { deadlineEnabled && missionType.requiresMissionUi },
                                     activeDeadlineEpochMillis = null,
                                     missionType = missionType,
                                     missionTargetCount = missionTargetCount,
@@ -859,34 +855,48 @@ fun AlarmEditorSheet(
                     }
 
                     if (missionType.requiresMissionUi) {
+                        var pickerOpen by remember { mutableStateOf(false) }
                         GlassomRow(
-                            label = "데드라인에만 미션",
-                            subtitle = if (deadlineEnabled) {
-                                "$previewDeadlineClock [${missionType.shortLabel}] 강제 실행"
-                            } else {
-                                "최종 해제 시 [${missionType.shortLabel}] 실행"
+                            label = "기상 마감",
+                            subtitle = when {
+                                !deadlineEnabled -> "첫 울림부터 미션을 완료해야 꺼져요."
+                                chosenDeadline == hour * 60 + minute -> "첫 울림부터 스누즈할 수 없어요."
+                                else -> "이 시각부터 스누즈 없이 미션을 마칠 때까지 다시 울려요."
                             },
                             showDivider = false,
                             trailing = {
                                 GlassomSwitch(
                                     checked = deadlineEnabled,
-                                    onCheckedChange = { deadlineEnabled = it }
+                                    onCheckedChange = { enabled ->
+                                        focusManager.clearFocus()
+                                        if (enabled) deadlineMinute = chosenDeadline
+                                        deadlineEnabled = enabled
+                                        pickerOpen = enabled
+                                    }
                                 )
                             }
                         )
-                        if (deadlineEnabled) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                AlarmItem.DEADLINE_OFFSET_OPTIONS.forEach { offsetMin ->
-                                    GlassomChoicePill(
-                                        text = "+${offsetMin}분",
-                                        selected = deadlineOffsetMinutes == offsetMin,
-                                        onClick = { deadlineOffsetMinutes = offsetMin },
-                                        modifier = Modifier.clip(CircleShape)
-                                    )
+                        InlineOptions(deadlineEnabled, top = 0.dp, bottom = 0.dp) {
+                            GlassomButton(
+                                text = previewDeadlineClock,
+                                fullWidth = true,
+                                leadingIcon = { ExpandArrow(pickerOpen) },
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    pickerOpen = !pickerOpen
                                 }
+                            )
+                            InlineOptions(pickerOpen, bottom = 0.dp) {
+                                LiquidHourMinutePicker(
+                                    hour = chosenDeadline / 60,
+                                    minute = chosenDeadline % 60,
+                                    onHourChange = { deadlineMinute = it * 60 + (deadlineMinute ?: chosenDeadline) % 60 },
+                                    onMinuteChange = { deadlineMinute = (deadlineMinute ?: chosenDeadline) / 60 * 60 + it },
+                                    onDone = {
+                                        focusManager.clearFocus()
+                                        pickerOpen = false
+                                    }
+                                )
                             }
                         }
                     }

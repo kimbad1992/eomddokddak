@@ -104,7 +104,7 @@ class AlarmScheduleCalculatorTest {
     }
 
     @Test
-    fun deadlineMode_onlyRequiresMissionAtDeadlineAndBlocksSnooze() {
+    fun deadlineMode_requiresMissionThroughoutAndOnlyBlocksSnoozeAtDeadline() {
         val baseAlarm = AlarmItem(
             id = 10L,
             hour = 7,
@@ -112,8 +112,7 @@ class AlarmScheduleCalculatorTest {
             snoozeMinutes = 5,
             maxSnoozeCount = 3,
             snoozeUsedCount = 1,
-            deadlineEnabled = true,
-            deadlineOffsetMinutes = 15,
+            deadlineMinuteOfDay = 435,
             missionType = AlarmMissionType.NFC
         )
 
@@ -123,7 +122,7 @@ class AlarmScheduleCalculatorTest {
             isFromSnooze = true,
             isDeadlineReached = false
         )
-        assertFalse(preDeadline.isMissionRequiredNow)
+        assertTrue(preDeadline.isMissionRequiredNow)
         assertTrue(preDeadline.canSnooze)
         assertEquals(2, preDeadline.remainingSnoozes)
 
@@ -141,7 +140,6 @@ class AlarmScheduleCalculatorTest {
             snoozeMinutes = 5,
             maxSnoozeCount = 1,
             snoozeUsedCount = 1,
-            deadlineEnabled = false,
             missionType = AlarmMissionType.MATH
         )
         val active = ActiveRingingAlarm(
@@ -176,7 +174,7 @@ class AlarmScheduleCalculatorTest {
     }
 
     @Test
-    fun alarmCodecV2_roundTripsAllMissionAndDeadlineFields() {
+    fun alarmCodec_roundTripsAllMissionAndDeadlineFields() {
         val original = listOf(
             AlarmItem(
                 id = 201L,
@@ -196,8 +194,7 @@ class AlarmScheduleCalculatorTest {
                 maxSnoozeCount = 3,
                 snoozeUsedCount = 1,
                 snoozeUntilEpochMillis = 1_800_000_000_000L,
-                deadlineEnabled = true,
-                deadlineOffsetMinutes = 20,
+                deadlineMinuteOfDay = 410,
                 activeDeadlineEpochMillis = 1_800_000_900_000L,
                 missionType = AlarmMissionType.NFC,
                 missionTargetCount = 30,
@@ -221,7 +218,7 @@ class AlarmScheduleCalculatorTest {
         assertEquals("일요일", AlarmScheduleCalculator.formatRepeatSummary(setOf(7)))
         assertEquals("월, 수, 금", AlarmScheduleCalculator.formatRepeatSummary(setOf(5, 1, 3)))
 
-        val alarm = AlarmItem(id = 1L, hour = 7, minute = 50, deadlineOffsetMinutes = 20)
+        val alarm = AlarmItem(id = 1L, hour = 7, minute = 50, deadlineMinuteOfDay = 490)
         assertEquals("오전 8:10", alarm.formattedDeadlineClock)
 
         val dec26 = ZonedDateTime.of(2026, 12, 26, 8, 0, 0, 0, seoul).toInstant().toEpochMilli()
