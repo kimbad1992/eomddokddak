@@ -29,7 +29,7 @@ object AlarmScheduler {
         alarm: AlarmItem,
         minTriggerAfterMillis: Long? = null,
         synchronousStore: Boolean = true
-    ): Long? {
+    ): AlarmScheduleResult? {
         if (!alarm.enabled) {
             cancelAllForAlarm(context, alarm.id)
             return null
@@ -41,35 +41,57 @@ object AlarmScheduler {
             ZonedDateTime.now()
         }
         val triggerAt = AlarmScheduleCalculator.computeNextTriggerMillis(cleanAlarm, referenceNow)
-        installPrimary(context, alarm, triggerAt, synchronousStore)
-        return triggerAt
+        return installPrimary(context, alarm, triggerAt, synchronousStore)
     }
 
-    private fun installPrimary(context: Context, alarm: AlarmItem, at: Long, synchronous: Boolean = true) {
+    private fun installPrimary(
+        context: Context,
+        alarm: AlarmItem,
+        at: Long,
+        synchronous: Boolean = true
+    ): AlarmScheduleResult {
+        val plan = AlarmSchedulePolicy.planPrimaryInstall(alarm, at)
         AlarmRepository.updateScheduledTrigger(alarm.id, at, synchronous = synchronous)
-        scheduleEvent(context, alarm.id, at, AlarmTriggerKind.PRIMARY)
-        // An early reservation for the next repeat must never displace the current deadline.
-        if (!alarm.hasMissionInProgress) {
+        val primaryPrecision = scheduleEvent(context, alarm.id, plan.primaryAtMillis, AlarmTriggerKind.PRIMARY)
+        var deadlineAt: Long? = null
+        var deadlinePrecision: AlarmSchedulePrecision? = null
+        if (plan.cancelCurrentDeadline) {
             cancelEvent(context, alarm.id, AlarmTriggerKind.DEADLINE)
-            val deadline = AlarmScheduleCalculator.deadlineEpoch(alarm, at)
-            if (deadline != null && deadline > at) {
-                scheduleEvent(context, alarm.id, deadline, AlarmTriggerKind.DEADLINE)
-            }
         }
+        val deadlineEventAt = plan.deadlineEventAtMillis
+        if (deadlineEventAt != null) {
+            deadlineAt = deadlineEventAt
+            deadlinePrecision = scheduleEvent(context, alarm.id, deadlineEventAt, AlarmTriggerKind.DEADLINE)
+        }
+        return AlarmScheduleResult(
+            triggerAtMillis = plan.primaryAtMillis,
+            primaryPrecision = primaryPrecision,
+            deadlineAtMillis = deadlineAt,
+            deadlinePrecision = deadlinePrecision
+        )
     }
 
-    fun scheduleEvent(context: Context, alarmId: Long, at: Long, kind: AlarmTriggerKind) {
+    fun scheduleEvent(
+        context: Context,
+        alarmId: Long,
+        at: Long,
+        kind: AlarmTriggerKind
+    ): AlarmSchedulePrecision {
         val intent = Intent(context, AlarmReceiver::class.java).apply {
             action = AlarmReceiver.ACTION_ALARM_FIRED
             putExtra(EXTRA_ALARM_ID, alarmId)
             putExtra(EXTRA_TRIGGER_KIND, kind.name)
             putExtra(EXTRA_EXPECTED_AT, at)
         }
-        val pending = PendingIntent.getBroadcast(
-            context, requestCodeFor(alarmId, kind), intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        scheduleExact(context, at, pending)
+        val pending = try {
+            PendingIntent.getBroadcast(
+                context, requestCodeFor(alarmId, kind), intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        } catch (_: Exception) {
+            return AlarmSchedulePrecision.FAILED
+        }
+        return scheduleExact(context, at, pending)
     }
 
     private fun cancelEvent(context: Context, alarmId: Long, kind: AlarmTriggerKind) {
@@ -318,35 +340,44 @@ object AlarmScheduler {
         context: Context,
         triggerAtMillis: Long,
         pendingIntent: PendingIntent
-    ): Boolean {
-        val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return false
-        val showIntent = PendingIntent.getActivity(
-            context,
-            REQ_SHOW_APP,
-            Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+    ): AlarmSchedulePrecision {
+        val alarmManager = context.getSystemService(AlarmManager::class.java)
+            ?: return AlarmSchedulePolicy.classifyExactAttempt(false, false, false)
+        val showIntent = try {
+            PendingIntent.getActivity(
+                context,
+                REQ_SHOW_APP,
+                Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        } catch (_: Exception) {
+            return AlarmSchedulePolicy.classifyExactAttempt(false, false, false)
+        }
 
-        return try {
+        val exactSucceeded = try {
             val clockInfo = AlarmManager.AlarmClockInfo(triggerAtMillis, showIntent)
             alarmManager.setAlarmClock(clockInfo, pendingIntent)
             true
-        } catch (_: SecurityException) {
-            try {
-                alarmManager.setAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP,
-                    triggerAtMillis,
-                    pendingIntent
-                )
-                false
-            } catch (_: Exception) {
-                false
-            }
         } catch (_: Exception) {
             false
         }
+        if (exactSucceeded) {
+            return AlarmSchedulePolicy.classifyExactAttempt(true, false, false)
+        }
+        // Keep the existing while-idle fallback attempt, but report it honestly as inexact.
+        val fallbackSucceeded = try {
+            alarmManager.setAndAllowWhileIdle(
+                AlarmManager.RTC_WAKEUP,
+                triggerAtMillis,
+                pendingIntent
+            )
+            true
+        } catch (_: Exception) {
+            false
+        }
+        return AlarmSchedulePolicy.classifyExactAttempt(false, true, fallbackSucceeded)
     }
 
     private fun requestCodeFor(alarmId: Long, kind: AlarmTriggerKind): Int =

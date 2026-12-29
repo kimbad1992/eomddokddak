@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
             val alarmLogs by alarmViewModel.alarmLogs.collectAsStateWithLifecycle()
             val lastReadLogId by alarmViewModel.lastReadLogId.collectAsStateWithLifecycle()
             val savedAlarmSounds by alarmViewModel.savedSounds.collectAsStateWithLifecycle()
+            val savedNfcTags by alarmViewModel.savedNfcTags.collectAsStateWithLifecycle()
             val activeRinging by alarmViewModel.activeRinging.collectAsStateWithLifecycle()
             val alarmBanner by alarmViewModel.statusBanner.collectAsStateWithLifecycle()
             val isAlarmPreviewing by alarmViewModel.isPreviewing.collectAsStateWithLifecycle()
@@ -170,6 +171,10 @@ class MainActivity : ComponentActivity() {
                     savedAlarmSounds = savedAlarmSounds,
                     onRecordSavedAlarmSound = alarmViewModel::recordSavedSound,
                     onRemoveSavedAlarmSound = alarmViewModel::removeSavedSound,
+                    savedNfcTags = savedNfcTags,
+                    onSaveNfcTag = { uid, name -> alarmViewModel.saveNfcTag(uid, name) },
+                    onRenameNfcTag = { uid, name -> alarmViewModel.renameNfcTag(uid, name) },
+                    onDeleteNfcTag = { uid -> alarmViewModel.deleteNfcTag(uid) },
                     onAlarmStrengthSample = alarmViewModel::playStrengthSample,
                     onAlarmLiveTouchStart = alarmViewModel::startLiveTouchHold,
                     onAlarmLiveTouchEnd = alarmViewModel::stopLiveTouchHold,

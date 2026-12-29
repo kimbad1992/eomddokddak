@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.NewReleases
+import androidx.compose.material.icons.outlined.Nfc
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Refresh
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.liquidglass.timer.alarm.AlarmPermissionHelper
 import com.liquidglass.timer.alarm.AlarmPermissionStatus
+import com.liquidglass.timer.alarm.SavedNfcTag
 import com.liquidglass.timer.model.TimerUiState
 import com.liquidglass.timer.update.AppUpdateManager
 import com.liquidglass.timer.update.GitHubReleaseInfo
@@ -102,6 +104,8 @@ fun AppSettingsAndUpdateSheet(
     onToggleContinuousWearableTest: (Int) -> Unit = {},
     onStopWearableTest: () -> Unit = {},
     onRequestCameraPermission: () -> Unit,
+    savedNfcTags: List<SavedNfcTag> = emptyList(),
+    onOpenNfcManager: () -> Unit = {},
     onToggleAutoUpdate: (Boolean) -> Unit,
     onCheckUpdateNow: () -> Unit,
     onLoadReleaseHistory: (Boolean) -> Unit = {},
@@ -176,6 +180,14 @@ fun AppSettingsAndUpdateSheet(
                     "권한 점검", Icons.Outlined.Security,
                     if (missing.isEmpty()) "허용됨" else missing.joinToString(" · ") + " 필요"
                 ) { permissions = true }
+                SummaryRow(
+                    "NFC 태그 관리", Icons.Outlined.Nfc,
+                    if (savedNfcTags.isEmpty()) "사전등록" else "${savedNfcTags.size}개 등록됨",
+                    showDivider = true
+                ) {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onOpenNfcManager()
+                }
                 GlassomRow(label = "웨어러블 알람 연동", labelMaxLines = 2, showDivider = true) {
                     GlassomSwitch(checked = wearableBridgeEnabled, onCheckedChange = {
                         view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)

@@ -15,7 +15,7 @@ class GlassReadabilityMathTest {
 
     @Test
     fun canonicalGlassomTokensV400Synced() {
-        assertEquals("4.0.0", GlassomTokens.VERSION)
+        assertEquals("4.2.0", GlassomTokens.VERSION)
         assertEquals(50, GlassomTokens.Optics.DEFAULT_OPACITY)
         assertEquals(22, GlassomTokens.Optics.APP_OPACITY)
         assertEquals(2.35f, GlassomTokens.Optics.SOFT_BLUR_DP, 0.001f)

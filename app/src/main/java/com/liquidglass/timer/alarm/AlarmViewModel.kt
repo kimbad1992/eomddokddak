@@ -31,6 +31,7 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
     val alarmLogs: StateFlow<List<AlarmLogEntry>> = AlarmRepository.logs
     val lastReadLogId: StateFlow<Long> = AlarmRepository.lastReadLogId
     val savedSounds: StateFlow<List<SavedAlarmSound>> = AlarmRepository.savedSounds
+    val savedNfcTags: StateFlow<List<SavedNfcTag>> = AlarmRepository.savedNfcTags
 
     private val _isPreviewing = MutableStateFlow(false)
     val isPreviewing: StateFlow<Boolean> = _isPreviewing.asStateFlow()
@@ -104,8 +105,13 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
             showBanner(AlarmConflictDetector.formatConflictSummary(conflict))
             return
         }
+        val randomSound = AlarmRandomSound.isRandomUri(draft.soundUri)
         val normalized = resolveGroup(draft).copy(
             enabled = true,
+            soundUri = if (randomSound) AlarmRandomSound.RANDOM_URI else draft.soundUri,
+            soundTitle = if (randomSound) AlarmRandomSound.RANDOM_TITLE else draft.soundTitle,
+            soundStartMs = if (randomSound) 0L else draft.soundStartMs,
+            soundEndMs = if (randomSound) 0L else draft.soundEndMs,
             soundVolumePercent = AlarmAudioUtils.clampSoundVolumePercent(draft.soundVolumePercent),
             deleteAfterRing = draft.deleteAfterRing && draft.repeatDays.isEmpty(),
             memo = draft.memo.trim().take(AlarmItem.MAX_MEMO_LENGTH),
@@ -130,10 +136,16 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         pruneUnusedMediaAsync()
         AlarmScheduler.cancelFollowUps(appContext, normalized.id)
         cancelSnoozeNotification(normalized.id)
-        val triggerAt = AlarmScheduler.schedulePrimary(appContext, normalized)
-        if (triggerAt != null) {
-            val remaining = AlarmScheduleCalculator.formatRemainingUntil(triggerAt)
-            showBanner("${normalized.formattedPeriodKr} ${normalized.formattedTime12} · $remaining")
+        val scheduleResult = AlarmScheduler.schedulePrimary(appContext, normalized)
+        if (scheduleResult != null) {
+            val remaining = AlarmScheduleCalculator.formatRemainingUntil(scheduleResult.triggerAtMillis)
+            showBanner(
+                AlarmSchedulePolicy.notice(
+                    label = "${normalized.formattedPeriodKr} ${normalized.formattedTime12}",
+                    result = scheduleResult,
+                    remainingText = remaining
+                )
+            )
         }
     }
 
@@ -174,14 +186,28 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (enabled) {
             var nextTrigger: Long? = null
+            var worstPrecision = AlarmSchedulePrecision.EXACT
             for (alarm in updated) {
-                val triggerAt = AlarmScheduler.schedulePrimary(appContext, alarm)
-                if (triggerAt != null && (nextTrigger == null || triggerAt < nextTrigger)) {
-                    nextTrigger = triggerAt
+                val result = AlarmScheduler.schedulePrimary(appContext, alarm) ?: continue
+                if (nextTrigger == null || result.triggerAtMillis < nextTrigger) {
+                    nextTrigger = result.triggerAtMillis
                 }
+                worstPrecision = AlarmSchedulePolicy.combine(worstPrecision, result.precision)
             }
             if (nextTrigger != null) {
-                showBanner("그룹 알람 ${updated.size}개가 켜졌습니다 · ${AlarmScheduleCalculator.formatRemainingUntil(nextTrigger)}")
+                val remaining = AlarmScheduleCalculator.formatRemainingUntil(nextTrigger)
+                val groupLabel = if (worstPrecision == AlarmSchedulePrecision.EXACT) {
+                    "그룹 알람 ${updated.size}개가 켜졌습니다"
+                } else {
+                    "그룹 알람 ${updated.size}개"
+                }
+                showBanner(
+                    AlarmSchedulePolicy.notice(
+                        label = groupLabel,
+                        precision = worstPrecision,
+                        remainingText = remaining
+                    )
+                )
             } else {
                 showBanner("그룹 알람 ${updated.size}개가 켜졌습니다")
             }
@@ -202,10 +228,16 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         if (openPendingMission(alarmId)) return
         val updated = AlarmRepository.setEnabled(alarmId, enabled, synchronous = true) ?: return
         if (enabled) {
-            val triggerAt = AlarmScheduler.schedulePrimary(appContext, updated)
-            if (triggerAt != null) {
-                val remaining = AlarmScheduleCalculator.formatRemainingUntil(triggerAt)
-                showBanner("${updated.formattedPeriodKr} ${updated.formattedTime12} · $remaining")
+            val scheduleResult = AlarmScheduler.schedulePrimary(appContext, updated)
+            if (scheduleResult != null) {
+                val remaining = AlarmScheduleCalculator.formatRemainingUntil(scheduleResult.triggerAtMillis)
+                showBanner(
+                    AlarmSchedulePolicy.notice(
+                        label = "${updated.formattedPeriodKr} ${updated.formattedTime12}",
+                        result = scheduleResult,
+                        remainingText = remaining
+                    )
+                )
             }
         } else {
             AlarmScheduler.cancelAllForAlarm(appContext, alarmId)
@@ -275,7 +307,17 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         _undoToastState.value = nextState
         AlarmRepository.upsert(restored)
         if (restored.enabled) {
-            AlarmScheduler.schedulePrimary(appContext, restored)
+            val scheduleResult = AlarmScheduler.schedulePrimary(appContext, restored)
+            if (scheduleResult != null && !scheduleResult.isExact) {
+                val remaining = AlarmScheduleCalculator.formatRemainingUntil(scheduleResult.triggerAtMillis)
+                showBanner(
+                    AlarmSchedulePolicy.notice(
+                        label = "${restored.formattedPeriodKr} ${restored.formattedTime12}",
+                        result = scheduleResult,
+                        remainingText = remaining
+                    )
+                )
+            }
         }
         markAlarmsRestored(listOf(restored))
         if (nextState.isVisible) {
@@ -303,11 +345,21 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         undoExpireJob?.cancel()
         undoExpireJob = null
         AlarmRepository.upsertAll(restoredList)
+        var failedRestoreNotice: String? = null
         for (alarm in restoredList) {
             if (alarm.enabled) {
-                AlarmScheduler.schedulePrimary(appContext, alarm)
+                val scheduleResult = AlarmScheduler.schedulePrimary(appContext, alarm) ?: continue
+                if (!scheduleResult.isExact && failedRestoreNotice == null) {
+                    val remaining = AlarmScheduleCalculator.formatRemainingUntil(scheduleResult.triggerAtMillis)
+                    failedRestoreNotice = AlarmSchedulePolicy.notice(
+                        label = "${alarm.formattedPeriodKr} ${alarm.formattedTime12}",
+                        result = scheduleResult,
+                        remainingText = remaining
+                    )
+                }
             }
         }
+        if (failedRestoreNotice != null) showBanner(failedRestoreNotice!!)
         markAlarmsRestored(restoredList)
     }
 
@@ -387,6 +439,12 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         pruneUnusedMediaAsync()
     }
 
+    fun saveNfcTag(uid: String?, name: String?): SavedNfcTag? = AlarmRepository.saveNfcTag(uid, name)
+
+    fun renameNfcTag(uid: String?, name: String?) = AlarmRepository.renameNfcTag(uid, name)
+
+    fun deleteNfcTag(uid: String?) = AlarmRepository.deleteNfcTag(uid)
+
     fun updatePreviewVolume(volumePercent: Int) {
         if (_isPreviewing.value) {
             soundPreview.updateLiveVolume(volumePercent)
@@ -403,10 +461,15 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         previewJob?.cancel()
         _isPreviewing.value = true
         if (config.soundEnabled) {
+            val previewUri = if (AlarmRandomSound.isRandomUri(config.soundUri)) {
+                AlarmRandomSound.resolve(AlarmRepository.savedSounds.value).uriString
+            } else {
+                config.soundUri
+            }
             soundPreview.playPreview(
-                soundUriString = config.soundUri,
-                startMs = config.soundStartMs,
-                endMs = config.soundEndMs,
+                soundUriString = previewUri,
+                startMs = if (AlarmRandomSound.isRandomUri(config.soundUri)) 0L else config.soundStartMs,
+                endMs = if (AlarmRandomSound.isRandomUri(config.soundUri)) 0L else config.soundEndMs,
                 volumePercent = config.soundVolumePercent
             )
         }
@@ -418,6 +481,7 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         val durationMs = when {
+            config.soundEnabled && AlarmRandomSound.isRandomUri(config.soundUri) -> 6_500L
             config.soundEnabled && (config.soundStartMs > 0L || config.soundEndMs > 0L) -> 12_000L
             config.soundEnabled -> 6_500L
             config.vibrationPattern == VibrationPattern.CUSTOM -> (config.customTimings.sum() + 180L).coerceIn(800L, 6_000L)

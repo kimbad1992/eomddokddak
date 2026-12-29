@@ -213,12 +213,14 @@ object AlarmReschedulePlanner {
             return Action.FireMissedWithinGrace(episode, true, true, due)
         }
         if (due > now) return null
-        val stillRinging = wait == null && alarm.hasMissionInProgress &&
-            now - due < AlarmRingingCoordinator.DEFAULT_AUTO_SILENCE_TIMEOUT_MS
-        return if (stillRinging || now - due <= REBOOT_GRACE_WINDOW_MS) {
-            Action.FireMissedWithinGrace(episode, true, false, due)
-        } else {
-            Action.ScheduleSnooze(episode, limit, repostSnoozeNotification = true, clampedRuntime = true)
-        }
+        // The first ring or a due snooze has already arrived and the fixed deadline is
+        // still in the future: resume the episode immediately even after the 5-minute
+        // reboot grace window so it cannot silently wait for the deadline or be dropped.
+        return Action.FireMissedWithinGrace(
+            alarm = episode,
+            isSnooze = wait != null,
+            isDeadline = false,
+            missedAtMillis = due
+        )
     }
 }

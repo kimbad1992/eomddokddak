@@ -29,6 +29,9 @@ object AlarmRepository {
     private val _savedSounds = MutableStateFlow<List<SavedAlarmSound>>(emptyList())
     val savedSounds: StateFlow<List<SavedAlarmSound>> = _savedSounds.asStateFlow()
 
+    private val _savedNfcTags = MutableStateFlow<List<SavedNfcTag>>(emptyList())
+    val savedNfcTags: StateFlow<List<SavedNfcTag>> = _savedNfcTags.asStateFlow()
+
     @Volatile
     private var store: AlarmStore? = null
 
@@ -51,6 +54,7 @@ object AlarmRepository {
                 if (seeded != loadedSounds) {
                     created.saveSavedSounds(seeded)
                 }
+                _savedNfcTags.value = created.loadSavedNfcTags()
             } else if (unlocked) {
                 val reloaded = store?.loadAll()
                 if (reloaded != null && _alarms.value.isEmpty() && reloaded.isNotEmpty()) {
@@ -138,6 +142,33 @@ object AlarmRepository {
         _savedSounds.update { current ->
             val next = SavedAlarmSoundLibrary.remove(current, uriString)
             store?.saveSavedSounds(next)
+            next
+        }
+    }
+
+    fun saveNfcTag(uid: String?, name: String?): SavedNfcTag? {
+        var saved: SavedNfcTag? = null
+        _savedNfcTags.update { current ->
+            val (next, item) = SavedNfcTagLibrary.upsert(current, uid, name)
+            saved = item
+            if (item != null) store?.saveSavedNfcTags(next)
+            next
+        }
+        return saved
+    }
+
+    fun renameNfcTag(uid: String?, name: String?) {
+        _savedNfcTags.update { current ->
+            val next = SavedNfcTagLibrary.rename(current, uid, name)
+            store?.saveSavedNfcTags(next)
+            next
+        }
+    }
+
+    fun deleteNfcTag(uid: String?) {
+        _savedNfcTags.update { current ->
+            val next = SavedNfcTagLibrary.remove(current, uid)
+            store?.saveSavedNfcTags(next)
             next
         }
     }

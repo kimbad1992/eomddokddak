@@ -73,21 +73,16 @@ public final class GlassomScene {
         // 3. Build illumination source:
         //    - Dark mode: pre-grade raw photo preserves vivid specular highlights for TIR rims.
         //    - Light mode: graded base (before top/bottom wash) avoids neon chroma overshoot.
-        Bitmap lightSource;
+        // The graded copy is complete. The raw buffer is now used only for light.
         if (lightMode) {
-            lightSource = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-            Canvas lc = new Canvas(lightSource);
-            lc.drawBitmap(raw, 0f, 0f, null);
             Paint lift = new Paint();
             lift.setColor(Color.argb(122, 232, 241, 255));
-            lc.drawRect(0f, 0f, width, height, lift);
-        } else {
-            lightSource = raw;
+            rc.drawRect(0f, 0f, width, height, lift);
         }
 
-        finalizeShaders(graded, lightSource);
-        if (lightSource != raw) lightSource.recycle();
-        raw.recycle();
+        finalizeShaders(graded, raw);
+        // createScaledBitmap may return its source for a one-pixel target.
+        if (lightBitmap != raw) raw.recycle();
     }
 
     /**
@@ -174,6 +169,31 @@ public final class GlassomScene {
     public boolean isLightMode() { return lightMode; }
     public boolean isReady() { return sharpShader != null && mistShader != null; }
 
+    // Keep the public scene identity. Only the Compose owner calls this on the
+    // UI thread. Older display lists can still reference the previous bitmaps,
+    // so let those expire with their shaders instead of recycling them here.
+    void takePrepared(GlassomScene next) {
+        if (!next.isReady() || next == this || next.density != density)
+            throw new IllegalArgumentException("Expected a completed scene at this density");
+        width = next.width;
+        height = next.height;
+        lightMode = next.lightMode;
+        backdropBitmap = next.backdropBitmap;
+        mistBitmap = next.mistBitmap;
+        frostedBitmap = next.frostedBitmap;
+        lightBitmap = next.lightBitmap;
+        sharpShader = next.sharpShader;
+        mistShader = next.mistShader;
+        frostedShader = next.frostedShader;
+        lightShader = next.lightShader;
+        next.detach();
+    }
+
+    void detach() {
+        sharpShader = mistShader = frostedShader = lightShader = null;
+        backdropBitmap = mistBitmap = frostedBitmap = lightBitmap = null;
+    }
+
     public void release() {
         sharpShader = null;
         mistShader = null;
@@ -188,25 +208,27 @@ public final class GlassomScene {
     private void finalizeShaders(Bitmap sharpBmp, Bitmap lightSrc) {
         this.backdropBitmap = sharpBmp;
 
-        // Downsampled separable 3-pass Gaussian approximation (~20ms on QHD, smooth with LINEAR filter)
+        // All three kernels run sequentially. Keep a single pair of scratch
+        // arrays sized for the largest kernel, scoped to this scene build.
         int mw = Math.max(1, Math.round(width * 0.5f));
         int mh = Math.max(1, Math.round(height * 0.5f));
         this.mistBitmap = Bitmap.createScaledBitmap(sharpBmp, mw, mh, true);
         int mistRad = Math.max(1, Math.round(GlassomTokens.Optics.SOFT_BLUR_DP * density * 0.5f));
-        fastBlur3Pass(this.mistBitmap, mistRad);
+        int[] a = new int[mw * mh], b = new int[mw * mh];
+        blur(this.mistBitmap, mistRad, a, b);
 
-        // Layer 2 top-most overlapping frosted glass (9.5dp @ 0.25x resolution, ~4ms once)
+        // Layer 2 top-most overlapping frosted glass (9.5dp @ 0.25x resolution)
         int fw = Math.max(1, Math.round(width * 0.25f));
         int fh = Math.max(1, Math.round(height * 0.25f));
         this.frostedBitmap = Bitmap.createScaledBitmap(sharpBmp, fw, fh, true);
         int frostRad = Math.max(2, Math.round(GlassomTokens.Optics.FROSTED_BLUR_DP * density * 0.25f));
-        fastBlur3Pass(this.frostedBitmap, frostRad);
+        blur(this.frostedBitmap, frostRad, a, b);
 
         int lw = Math.max(1, Math.round(width * 0.25f));
         int lh = Math.max(1, Math.round(height * 0.25f));
         this.lightBitmap = Bitmap.createScaledBitmap(lightSrc, lw, lh, true);
         int lightRad = Math.max(2, Math.round(GlassomTokens.Optics.LIGHT_BLUR_DP * density * 0.25f));
-        fastBlur3Pass(this.lightBitmap, lightRad);
+        blur(this.lightBitmap, lightRad, a, b);
 
         this.sharpShader = makeLinearShader(this.backdropBitmap, 1f, 1f);
         this.mistShader = makeLinearShader(this.mistBitmap, (float) width / mw, (float) height / mh);
@@ -302,18 +324,31 @@ public final class GlassomScene {
     public static void fastBlur3Pass(Bitmap bmp, int radius) {
         int w = bmp.getWidth(), h = bmp.getHeight();
         if (radius < 1 || w < 2 || h < 2) return;
-        int[] a = new int[w * h];
-        int[] b = new int[w * h];
+        blur(bmp, radius, new int[w * h], new int[w * h]);
+    }
+
+    private static void blur(Bitmap bmp, int radius, int[] a, int[] b) {
+        int w = bmp.getWidth(), h = bmp.getHeight();
+        if (w < 2 || h < 2) return;
+        // Exact floor(sum / n) for nonnegative 8-bit channel sums fitting
+        // in int. Rounding the reciprocal up adds < 2^31 / 2^55 < 1/n,
+        // and the product fits in long since sum <= 255*n.
+        int n = radius * 2 + 1;
+        long scale = ((1L << 55) + n - 1) / n;
         bmp.getPixels(a, 0, w, 0, 0, w, h);
         for (int pass = 0; pass < 3; pass++) {
-            boxH(a, b, w, h, radius);
-            boxV(b, a, w, h, radius);
+            boxH(a, b, w, h, radius, scale);
+            boxV(b, a, w, h, radius, scale);
         }
         bmp.setPixels(a, 0, w, 0, 0, w, h);
     }
 
-    private static void boxH(int[] src, int[] dst, int w, int h, int r) {
-        int div = 2 * r + 1;
+    private static int rgb(int sr, int sg, int sb, long scale) {
+        return 0xff000000 | ((int) ((sr * scale) >>> 55) << 16)
+                | ((int) ((sg * scale) >>> 55) << 8) | (int) ((sb * scale) >>> 55);
+    }
+
+    private static void boxH(int[] src, int[] dst, int w, int h, int r, long scale) {
         for (int y = 0; y < h; y++) {
             int row = y * w;
             int sr = 0, sg = 0, sb = 0;
@@ -324,7 +359,7 @@ public final class GlassomScene {
                 sb += p & 0xFF;
             }
             for (int x = 0; x < w; x++) {
-                dst[row + x] = 0xFF000000 | ((sr / div) << 16) | ((sg / div) << 8) | (sb / div);
+                dst[row + x] = rgb(sr, sg, sb, scale);
                 int pOut = src[row + Math.max(0, x - r)];
                 int pIn = src[row + Math.min(w - 1, x + r + 1)];
                 sr += ((pIn >> 16) & 0xFF) - ((pOut >> 16) & 0xFF);
@@ -334,8 +369,7 @@ public final class GlassomScene {
         }
     }
 
-    private static void boxV(int[] src, int[] dst, int w, int h, int r) {
-        int div = 2 * r + 1;
+    private static void boxV(int[] src, int[] dst, int w, int h, int r, long scale) {
         for (int x = 0; x < w; x++) {
             int sr = 0, sg = 0, sb = 0;
             for (int i = -r; i <= r; i++) {
@@ -345,7 +379,7 @@ public final class GlassomScene {
                 sb += p & 0xFF;
             }
             for (int y = 0; y < h; y++) {
-                dst[y * w + x] = 0xFF000000 | ((sr / div) << 16) | ((sg / div) << 8) | (sb / div);
+                dst[y * w + x] = rgb(sr, sg, sb, scale);
                 int pOut = src[Math.max(0, y - r) * w + x];
                 int pIn = src[Math.min(h - 1, y + r + 1) * w + x];
                 sr += ((pIn >> 16) & 0xFF) - ((pOut >> 16) & 0xFF);

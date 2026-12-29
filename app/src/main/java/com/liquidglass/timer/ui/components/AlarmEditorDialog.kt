@@ -86,10 +86,13 @@ import com.liquidglass.timer.alarm.AlarmItem
 import com.liquidglass.timer.alarm.AlarmMediaHelper
 import com.liquidglass.timer.alarm.AlarmMissionType
 import com.liquidglass.timer.alarm.AlarmPreviewConfig
+import com.liquidglass.timer.alarm.AlarmRandomSound
 import com.liquidglass.timer.alarm.AlarmScheduleCalculator
 import com.liquidglass.timer.alarm.BuiltInAlarmSound
 import com.liquidglass.timer.alarm.MissionDifficulty
 import com.liquidglass.timer.alarm.SavedAlarmSound
+import com.liquidglass.timer.alarm.SavedNfcTag
+import com.liquidglass.timer.alarm.SavedNfcTagLibrary
 import com.liquidglass.timer.model.VibrationPattern
 import com.liquidglass.timer.ui.theme.ClockDigits
 import dev.glassomui.GlassomButton
@@ -124,6 +127,7 @@ fun AlarmEditorSheet(
     existingAlarms: List<AlarmItem> = emptyList(),
     existingGroups: List<AlarmGroup> = emptyList(),
     savedSounds: List<SavedAlarmSound> = emptyList(),
+    savedNfcTags: List<SavedNfcTag> = emptyList(),
     externalCustomTimings: List<Long>? = null,
     externalSheetVisible: Boolean = false,
     externalNfcSelection: Pair<String?, String>? = null,
@@ -277,7 +281,7 @@ fun AlarmEditorSheet(
     }
 
     LaunchedEffect(visible, soundEnabled, soundUri) {
-        if (visible && soundEnabled) {
+        if (visible && soundEnabled && !AlarmRandomSound.isRandomUri(soundUri)) {
             val dur = AlarmMediaHelper.resolveDurationMsAsync(context, soundUri)
             audioDurationMs = dur
             if (dur > 0L && (soundStartMs > 0L || soundEndMs > 0L)) {
@@ -785,11 +789,65 @@ fun AlarmEditorSheet(
 
                     when (missionType) {
                         AlarmMissionType.NFC -> {
+                            Text(
+                                text = "저장된 NFC 태그",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = palette.muted
+                            )
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                GlassomChoicePill(
+                                    text = "아무 태그",
+                                    selected = nfcTagUid.isNullOrBlank(),
+                                    onClick = {
+                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        nfcTagUid = null
+                                        nfcTagName = ""
+                                    },
+                                    modifier = Modifier.clip(CircleShape)
+                                )
+                                savedNfcTags.forEach { tag ->
+                                    val selected = !nfcTagUid.isNullOrBlank() &&
+                                        SavedNfcTagLibrary.normalizeUid(nfcTagUid) == tag.uid
+                                    GlassomChoicePill(
+                                        text = tag.displayName,
+                                        selected = selected,
+                                        onClick = {
+                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                            nfcTagUid = tag.uid
+                                            nfcTagName = tag.name
+                                        },
+                                        modifier = Modifier
+                                            .widthIn(max = 220.dp)
+                                            .clip(CircleShape)
+                                    )
+                                }
+                            }
+                            val currentUid = nfcTagUid
+                            if (!currentUid.isNullOrBlank() &&
+                                savedNfcTags.none { it.uid == SavedNfcTagLibrary.normalizeUid(currentUid) }
+                            ) {
+                                Text(
+                                    text = "현재 등록된 태그: ${nfcTagName.ifBlank { currentUid.take(8) }}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = palette.accent
+                                )
+                            }
+                            if (savedNfcTags.isEmpty()) {
+                                Text(
+                                    text = "저장된 태그가 없습니다. 아래에서 태그를 스캔해 이름을 붙여 등록하세요.",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = palette.muted
+                                )
+                            }
                             GlassomButton(
                                 text = if (nfcTagUid.isNullOrBlank()) {
-                                    "아무 NFC 태그 허용 (특정 태그 등록)"
+                                    "NFC 태그 스캔·추가"
                                 } else {
-                                    "등록됨: ${nfcTagName.ifBlank { nfcTagUid }}"
+                                    "다른 NFC 태그 스캔·추가"
                                 },
                                 onClick = { onRequestNfcRegister(nfcTagUid, nfcTagName) },
                                 variant = GlassomButtonVariant.Default,
@@ -950,15 +1008,20 @@ fun AlarmEditorSheet(
                         }
                     }
                 }
+                val effectiveSoundTitle = if (AlarmRandomSound.isRandomUri(soundUri)) {
+                    AlarmRandomSound.RANDOM_TITLE
+                } else {
+                    soundTitle
+                }
                 val soundSummary = if (!soundEnabled) {
                     "꺼짐"
                 } else {
                     when {
                         soundVolumePercent > AlarmItem.DEFAULT_SOUND_VOLUME_PERCENT ->
-                            "$soundTitle · ${soundVolumePercent}% 증폭"
+                            "$effectiveSoundTitle · ${soundVolumePercent}% 증폭"
                         soundVolumePercent != AlarmItem.DEFAULT_SOUND_VOLUME_PERCENT ->
-                            "$soundTitle · ${soundVolumePercent}%"
-                        else -> soundTitle
+                            "$effectiveSoundTitle · ${soundVolumePercent}%"
+                        else -> effectiveSoundTitle
                     }
                 }
                 SummaryRow(
@@ -975,15 +1038,32 @@ fun AlarmEditorSheet(
                     }
                     if (soundEnabled) {
                         val isSavedSelected = savedSounds.any { it.uriString == soundUri }
+                        val isRandomSelected = AlarmRandomSound.isRandomUri(soundUri)
                         val isSystemSelected = BuiltInAlarmSound.fromUri(soundUri) == null &&
                             !AlarmMediaHelper.isCustomLocalMedia(soundUri) &&
-                            !isSavedSelected
+                            !isSavedSelected &&
+                            !isRandomSelected
 
                         FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            GlassomChoicePill(
+                                text = "랜덤",
+                                selected = isRandomSelected,
+                                onClick = {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    onStopPreview()
+                                    soundUri = AlarmRandomSound.RANDOM_URI
+                                    soundTitle = AlarmRandomSound.RANDOM_TITLE
+                                    soundEnabled = true
+                                    soundStartMs = 0L
+                                    soundEndMs = 0L
+                                    audioImportError = null
+                                },
+                                modifier = Modifier.clip(CircleShape)
+                            )
                             BuiltInAlarmSound.entries.forEach { builtIn ->
                                 GlassomChoicePill(
                                     text = builtIn.displayName,
@@ -1125,13 +1205,21 @@ fun AlarmEditorSheet(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = soundTitle,
+                                    text = if (isRandomSelected) AlarmRandomSound.RANDOM_TITLE else soundTitle,
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                                     color = palette.ink,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (audioDurationMs > 0L) {
+                                if (isRandomSelected) {
+                                    Text(
+                                        text = "울릴 때마다 내장곡과 저장한 소리 중 무작위로 1곡 재생",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = palette.muted,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                } else if (audioDurationMs > 0L) {
                                     val (cs, ce) = AlarmAudioUtils.clampClipRange(soundStartMs, soundEndMs, audioDurationMs)
                                     val trimmed = AlarmAudioUtils.isClipTrimmed(soundStartMs, soundEndMs, audioDurationMs)
                                     Text(
@@ -1220,7 +1308,7 @@ fun AlarmEditorSheet(
                         }
 
                         // A–B Segment Loop Trimmer with stationary fixed-height layout (no wrap jump on drag)
-                        if (audioDurationMs >= 2_000L) {
+                        if (!isRandomSelected && audioDurationMs >= 2_000L) {
                             val (clampedStart, clampedEnd) = AlarmAudioUtils.clampClipRange(
                                 soundStartMs,
                                 soundEndMs,

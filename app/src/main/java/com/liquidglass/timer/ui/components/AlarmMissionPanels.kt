@@ -3,6 +3,8 @@ package com.liquidglass.timer.ui.components
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -69,6 +71,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.liquidglass.timer.alarm.AlarmItem
 import com.liquidglass.timer.alarm.mission.MathMissionGenerator
 import com.liquidglass.timer.alarm.mission.MemoryMissionGenerator
@@ -802,12 +806,20 @@ fun NfcTagRegisterSheet(
     val view = LocalView.current
     val activity = remember(context) { context.findActivity() }
     val nfcSupported = remember(context) { NfcMissionHelper.isNfcSupported(context) }
+    var nfcEnabled by remember(context) { mutableStateOf(NfcMissionHelper.isNfcEnabled(context)) }
+
+    LaunchedEffect(visible) {
+        if (visible) nfcEnabled = NfcMissionHelper.isNfcEnabled(context)
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (visible) nfcEnabled = NfcMissionHelper.isNfcEnabled(context)
+    }
 
     var scannedUid by remember(initialUid, visible) { mutableStateOf(initialUid) }
     var tagName by remember(initialName, visible) { mutableStateOf(initialName) }
 
-    DisposableEffect(activity, visible) {
-        if (visible && activity != null && nfcSupported) {
+    DisposableEffect(activity, visible, nfcSupported, nfcEnabled) {
+        if (visible && activity != null && nfcSupported && nfcEnabled) {
             NfcMissionHelper.enableReaderMode(activity) { uid ->
                 view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                 scannedUid = uid
@@ -881,8 +893,9 @@ fun NfcTagRegisterSheet(
             Text(
                 text = when {
                     scannedUid != null -> "인식된 UID: $scannedUid"
-                    nfcSupported -> "등록할 NFC 태그·교통카드를 휴대폰 뒷면에 대세요"
-                    else -> "현재 기기(에뮬레이터)는 NFC 하드웨어가 없습니다"
+                    !nfcSupported -> "현재 기기(에뮬레이터)는 NFC 하드웨어가 없습니다"
+                    !nfcEnabled -> "NFC가 꺼져 있습니다. 시스템 설정에서 NFC를 켜 주세요"
+                    else -> "등록할 NFC 태그·교통카드를 휴대폰 뒷면에 대세요"
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (scannedUid != null) palette.accent else palette.muted,
@@ -895,6 +908,16 @@ fun NfcTagRegisterSheet(
                     onClick = {
                         scannedUid = "04:E0:DD:0C:DA:01"
                         if (tagName.isBlank()) tagName = "화장실 NFC (가상)"
+                    },
+                    variant = GlassomButtonVariant.Default
+                )
+            } else if (!nfcEnabled) {
+                GlassomButton(
+                    text = "NFC 설정 열기",
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_NFC_SETTINGS))
+                        }
                     },
                     variant = GlassomButtonVariant.Default
                 )

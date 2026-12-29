@@ -10,7 +10,7 @@ import android.os.Build;
 import android.util.Log;
 
 /**
- * GlassomUI 4.0.0 Hardware-Accelerated Optical Engine for Android (API 33+ AGSL RuntimeShader).
+ * GlassomUI 4.2.0 Hardware-Accelerated Optical Engine for Android (API 33+ AGSL RuntimeShader).
  *
  * Supports:
  * 1. 4-shape full-body liquid-glass refraction (Slab, Squircle, Capsule, Circle) + TIR rim waveguides.
@@ -22,7 +22,18 @@ import android.util.Log;
  */
 public final class GlassOptics {
     public enum Role { PANE, SELECTION, KNOB, DOCK }
+    /** Last non-empty surface draw since binding the scene, separate from AGSL capability. */
+    public enum SurfacePath { NONE, SOLID_UNREADY, SOLID_REDUCED, BITMAP, AGSL }
+    public enum Material { PRISM, DEW, TACTILE }
+    public static final Material DEFAULT_MATERIAL = Material.PRISM;
 
+    /** Pane-relative coordinates. Progress is elapsed fraction for a press, or 1 minus movement strength for a wake. */
+    public static final class Ripple {
+        public float x = .5f, y = .5f, progress = 1f;
+    }
+
+    private SurfacePath surfacePath = SurfacePath.NONE;
+    public SurfacePath getLastSurfacePath() { return surfacePath; }
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final float density;
     private Engine engine;
@@ -60,6 +71,7 @@ public final class GlassOptics {
             engine.sources(sharp, mist, this.frosted, illumination == null ? mist : illumination);
         }
         ready = true;
+        surfacePath = SurfacePath.NONE;
     }
 
     /** Backwards-compatible draw (Layer 1 crystal liquid glass, untinted). */
@@ -69,7 +81,7 @@ public final class GlassOptics {
     }
 
     /**
-     * Full GlassomUI 4.0.0 surface draw supporting 2-tier frosted layering (frostLevel 0..1)
+     * Full GlassomUI 4.2.0 surface draw supporting 2-tier frosted layering (frostLevel 0..1)
      * and Optical Tinted Liquid Glass (tintColor + tintAlpha 0..1).
      * Radius in canvas pixels (0 = full capsule). Foreground labels come after draw().
      */
@@ -77,13 +89,23 @@ public final class GlassOptics {
                      int tintColor, float tintAlpha, Role role,
                      boolean highContrast, boolean reduceTransparency, boolean darkInk) {
         draw(canvas, bounds, radiusPx, opacity, frostLevel, tintColor, tintAlpha, role,
-                highContrast, reduceTransparency, darkInk, false);
+                highContrast, reduceTransparency, darkInk, DEFAULT_MATERIAL, null, null);
     }
 
     public void draw(Canvas canvas, RectF bounds, float radiusPx, int opacity, float frostLevel,
                      int tintColor, float tintAlpha, Role role, boolean highContrast,
                      boolean reduceTransparency, boolean darkInk, boolean dew) {
+        draw(canvas, bounds, radiusPx, opacity, frostLevel, tintColor, tintAlpha, role, highContrast,
+                reduceTransparency, darkInk, dew ? Material.DEW : Material.PRISM, null, null);
+    }
+
+    /** Tactile accepts one propagating press and one continuously positioned lens, both optional. */
+    public void draw(Canvas canvas, RectF bounds, float radiusPx, int opacity, float frostLevel,
+                     int tintColor, float tintAlpha, Role role, boolean highContrast,
+                     boolean reduceTransparency, boolean darkInk, Material material, Ripple press, Ripple wake) {
         if (bounds.isEmpty()) return;
+        final boolean tactile = material == Material.TACTILE;
+        final int paper = darkInk ? GlassomTokens.Tactile.LIGHT_PAPER : GlassomTokens.Tactile.DARK_PAPER;
         final float half = .5f * Math.min(bounds.width(), bounds.height());
         final float r = radiusPx > 0 ? Math.min(radiusPx, half) : half;
         final float amount = Math.max(0, Math.min(100, opacity)) / 100f;
@@ -92,14 +114,24 @@ public final class GlassOptics {
         paint.setAlpha(255);
         paint.setShader(null);
         if (reduceTransparency || !ready) {
+            surfacePath = reduceTransparency ? SurfacePath.SOLID_REDUCED : SurfacePath.SOLID_UNREADY;
             if (tintA > 0.35f) {
                 paint.setColor(0xFF000000 | (tintColor & 0x00FFFFFF));
+            } else if (tactile) {
+                paint.setColor(paper);
             } else {
                 paint.setColor(darkInk ? Color.rgb(237, 244, 253) : Color.rgb(20, 38, 63));
             }
-        } else if (engine != null && canvas.isHardwareAccelerated()) {
-            paint.setShader(engine.bind(canvas, bounds, density, r, amount, frost, tintColor, tintA, role, highContrast, !darkInk, dew));
+        } else if (engine != null && canvas.isHardwareAccelerated() &&
+                (!tactile || engine.prepareTactile(sharp, mist, frosted))) {
+            paint.setShader(tactile
+                ? engine.bindTactile(bounds, density, r, amount, frost, tintColor, tintA, role,
+                        highContrast, paper, press, wake)
+                : engine.bind(canvas, bounds, density, r, amount, frost, tintColor, tintA, role,
+                        highContrast, !darkInk, material == Material.DEW));
+            surfacePath = SurfacePath.AGSL;
         } else {
+            surfacePath = SurfacePath.BITMAP;
             final boolean nested = role == Role.SELECTION || role == Role.KNOB;
             paint.setShader(nested || (amount == 0 && frost == 0) ? sharp : (frost > 0.25f ? frosted : mist));
             canvas.drawRoundRect(bounds, r, r, paint);
@@ -110,7 +142,10 @@ public final class GlassOptics {
                 return;
             }
             if (nested) return;
-            paint.setColor(darkInk
+            if (tactile) {
+                paint.setColor(paper);
+                paint.setAlpha(Math.round(255f * (highContrast ? Math.max(.8f, amount) : amount)));
+            } else paint.setColor(darkInk
                 ? Color.argb(Math.round(255f * amount), 251, 251, 254)
                 : Color.argb(Math.round(255f * amount), 20, 38, 63));
         }
@@ -124,12 +159,19 @@ public final class GlassOptics {
      */
     public void drawPrismSlider(Canvas canvas, RectF bounds, float value01, int accentColor,
                                 boolean darkMode, boolean highContrast, boolean reduceTransparency) {
+        drawPrismSlider(canvas, bounds, -1f, value01, accentColor, darkMode, highContrast, reduceTransparency);
+    }
+
+    /** A negative start anchors the rail at zero without drawing a second thumb. */
+    void drawPrismSlider(Canvas canvas, RectF bounds, float start01, float value01, int accentColor,
+                         boolean darkMode, boolean highContrast, boolean reduceTransparency) {
         if (bounds.isEmpty()) return;
         final float v = Math.max(0f, Math.min(1f, value01));
+        final float start = Math.min(start01, v);
         paint.setAlpha(255);
         paint.setShader(null);
         if (!reduceTransparency && ready && engine != null && canvas.isHardwareAccelerated()) {
-            paint.setShader(engine.bindSlider(bounds, density, v, accentColor, darkMode, highContrast));
+            paint.setShader(engine.bindSlider(bounds, density, start, v, accentColor, darkMode, highContrast));
             canvas.drawRect(bounds, paint);
             paint.setShader(null);
             return;
@@ -137,17 +179,21 @@ public final class GlassOptics {
         // Clean accessible fallback for API <33, software canvas, or reduced transparency
         final float cy = bounds.centerY();
         final float halfThumb = 24f * density;
-        final float shadowPad = 8f * density;
-        final float left = bounds.left + halfThumb + shadowPad;
-        final float right = Math.max(left + 1f, bounds.right - halfThumb - shadowPad);
+        final float inset = Math.min(32f * density, bounds.width() * 0.5f);
+        final float left = bounds.left + inset;
+        final float right = bounds.right - inset;
+        final float from = left + (right - left) * Math.max(0f, start);
         final float at = left + (right - left) * v;
         final float railR = 3.1f * density;
         paint.setColor(darkMode ? 0x4AEEF5FF : 0x380D2B4A);
         canvas.drawRoundRect(left - railR, cy - railR, right + railR, cy + railR, railR, railR, paint);
         paint.setColor(0xFF000000 | (accentColor & 0x00FFFFFF));
-        canvas.drawRoundRect(left - railR, cy - railR, Math.max(left + railR, at), cy + railR, railR, railR, paint);
+        canvas.drawRoundRect(from - railR, cy - railR, at + railR, cy + railR, railR, railR, paint);
         paint.setColor(darkMode ? 0xFFE6F2FF : Color.WHITE);
         final float thH = 15.8f * density;
+        if (start >= 0f) {
+            canvas.drawRoundRect(from - halfThumb, cy - thH, from + halfThumb, cy + thH, thH, thH, paint);
+        }
         canvas.drawRoundRect(at - halfThumb, cy - thH, at + halfThumb, cy + thH, thH, thH, paint);
     }
 
@@ -551,6 +597,7 @@ public final class GlassOptics {
             uniform shader backdrop;
             uniform float4 bounds;
             uniform float density;
+            uniform float startValue;
             uniform float value;
             uniform float4 accentCol;
             uniform float darkMode;
@@ -574,11 +621,13 @@ public final class GlassOptics {
                 float2 sz = bounds.zw / density;
                 float cy = sz.y * 0.5;
                 float2 h = float2(24.0, 15.8);
-                float padX = 8.0;
-                float left = h.x + padX;
-                float right = max(left + 1.0, sz.x - h.x - padX);
+                float left = min(h.x + 8.0, sz.x * 0.5);
+                float right = sz.x - left;
+                float fromX = mix(left, right, max(0.0, startValue));
                 float at = mix(left, right, value);
-                float2 thumb = float2(at, cy);
+                // Render the nearer lens, sampling the same analytic range at both ends.
+                bool first = startValue >= 0.0 && p.x < (fromX + at) * 0.5;
+                float2 thumb = float2(first ? fromX : at, cy);
                 float2 a = p - thumb;
                 float r = h.y;
                 float2 edge = a - clamp(a, -h + r, h - r);
@@ -588,7 +637,7 @@ public final class GlassOptics {
                 float d = max(0.0, -sd);
 
                 float fieldOut = railAt(p, left, right, cy, 3.1);
-                float fillOut = railAt(p, left, at, cy, 3.1) * smoothstep(0.0, 1.0, at - left);
+                float fillOut = railAt(p, fromX, at, cy, 3.1) * smoothstep(0.0, 1.0, at - fromX);
                 float3 muted = mix(float3(0.05, 0.17, 0.29), float3(0.94, 0.966, 1.0), darkMode);
                 float castDist = boxDist(a - float2(0.0, 2.0), h, r);
                 float shadow = 0.22 * peak(max(0.0, castDist) / 6.5) * (1.0 - 0.72 * fieldOut);
@@ -610,7 +659,7 @@ public final class GlassOptics {
                 float3 plate = mix(rawPlate, cardVeil, darkMode > 0.5 ? 0.14 : 0.20);
 
                 float field = railAt(q, left, right, cy, 3.1);
-                float fillAt = railAt(q, left, at, cy, 3.1) * smoothstep(0.0, 1.0, at - left);
+                float fillAt = railAt(q, fromX, at, cy, 3.1) * smoothstep(0.0, 1.0, at - fromX);
                 float3 outer = mix(plate, muted, (0.20 + 0.09 * darkMode) * field);
                 outer = mix(outer, accentCol.rgb, fillAt);
 
@@ -619,8 +668,8 @@ public final class GlassOptics {
                 float ring = smoothLine(d - 0.52, 0.46);
                 float flare = pow(sat(abs(dot(n, float2(0.56, 0.83)))), 4.0);
                 if (contrast < 0.5) {
-                    float fR = railAt(q + a * 0.045, left, at, cy, 3.1);
-                    float fB = railAt(q - a * 0.045, left, at, cy, 3.1);
+                    float fR = railAt(q + a * 0.045, fromX, at, cy, 3.1);
+                    float fB = railAt(q - a * 0.045, fromX, at, cy, 3.1);
                     glass.rb = mix(glass.rb, mix(plate.rb, accentCol.rb, float2(fR, fB)), 0.42 * f);
                 }
 
@@ -754,7 +803,163 @@ public final class GlassOptics {
             }
             """);
 
+        // Compile on the first Tactile draw. Prism and Dew never need to compile this program.
+        private RuntimeShader tactile;
+        private boolean tactileUnavailable;
+        private static final String TACTILE = """
+            uniform shader sharp;
+            uniform shader mist;
+            uniform shader frosted;
+            uniform float4 paneRect;
+            uniform float4 tintRgba;
+            uniform float3 paper;
+            uniform float3 press;
+            uniform float3 wake;
+            uniform float density;
+            uniform float corner;
+            uniform float veil;
+            uniform float frostLevel;
+            uniform float selection;
+            uniform float contrast;
+
+            float bell(float x) { return exp2(-x * x); }
+            float3 spectral(float t) {
+                float3 rgb = clamp(abs(fract(t + float3(0.0, 0.66667, 0.33333)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+                return rgb * rgb * (3.0 - 2.0 * rgb);
+            }
+            float3 swell(float3 hit, float2 p, float2 sz, float scale) {
+                float2 delta = p - hit.xy * sz;
+                float dist = length(delta);
+                float u = hit.z;
+                float amp = (1.0 - u) * (1.0 - u) * smoothstep(0.0, 0.072, u);
+                float phase = (dist - u * scale * 2.7) / (0.24 * scale + 5.0);
+                float slope = sin(2.7 * phase) * bell(phase * 0.82);
+                float crest = bell((phase - 0.46) * 4.0) - 0.62 * bell((phase + 0.45) * 4.0);
+                float ring = bell((dist - u * scale * 0.59) / 1.65) * smoothstep(0.0, 0.028, u) * (1.0 - smoothstep(0.08, 0.39, u));
+                return float3(delta / (dist + 4.0) * slope * amp * 0.26 * scale, crest * amp * 0.23 + 0.26 * ring);
+            }
+            half4 main(float2 position) {
+                // Keep scene lookup in root pixels. Shape and wave calculations are in dp.
+                float2 p = (position - paneRect.xy) / density;
+                float2 sz = paneRect.zw / density;
+                float2 h = sz * 0.5;
+                float2 a = p - h;
+                float2 v = a / h;
+                float2 q = abs(a) - h + corner;
+                float2 edge = max(q, float2(0.0));
+                float len = length(edge);
+                float d = max(0.0, corner - len - min(max(q.x, q.y), 0.0));
+                float2 n = sign(a) * (len > 0.001 ? edge / len :
+                    (q.x > q.y ? float2(1.0, 0.0) : float2(0.0, 1.0)));
+                float2 tangent = float2(-n.y, n.x);
+                float small = min(h.x, h.y);
+                float reach = min(64.0, 0.62 * small);
+                float bevel = min(0.50 * small, min(0.84 * corner, 18.0));
+                float f = max(0.0, 1.0 - d / max(0.01, bevel));
+                float s = f * (0.46 + 0.48 * f), c = sqrt(1.0 - s * s);
+                float st = s / 1.48, ct = sqrt(1.0 - st * st);
+                float ray = bevel * (1.26 + 0.54 * c) * (s * ct - c * st) / (c * ct + s * st);
+                float skin = 1.0 - smoothstep(0.0, reach, d);
+                float scale = clamp(small, 14.0, 152.0);
+                float3 pressure = float3(0.0);
+                if (press.z < 1.0) pressure += swell(press, p, sz, scale);
+                if (wake.z < 1.0) {
+                    float2 local = (p - wake.xy * sz) / (0.62 * scale + 6.0);
+                    pressure += float3(local * (0.11 * scale), -0.045 * local.y)
+                              * (exp2(-dot(local, local)) * (1.0 - wake.z));
+                }
+                float tap = 0.56 * smoothstep(0.0, 0.12, press.z) * (1.0 - smoothstep(0.12, 0.90, press.z));
+                float trail = (1.0 - tap) * 0.28 * (1.0 - wake.z);
+                float gain = tap + trail;
+                float2 touch = press.xy - 0.5, pointer = wake.xy - 0.5;
+                float2 beam = float2(-0.596, -0.803) * (1.0 - gain)
+                            + touch * inversesqrt(dot(touch, touch) + 0.0441) * tap
+                            + pointer * inversesqrt(dot(pointer, pointer) + 0.0441) * trail;
+                float2 bend = n * ray + tangent * ray * (0.24 * dot(v, tangent) + 0.17 * n.x * n.y);
+                bend += v * skin * 1.8 * (1.0 - f) + pressure.xy;
+                float2 src = position - bend * density;
+                float3 rgb = sharp.eval(src).rgb;
+                float power = (1.0 - contrast) * (1.0 - veil);
+                if (power > 0.0 && (f > 0.01 || press.z < 1.0)) {
+                    float2 shift = clamp(0.09 * bend + 0.08 * n * ray, -3.2, 3.2) * density;
+                    rgb.r = mix(rgb.r, float(sharp.eval(src - shift).r), power * 0.67);
+                    rgb.b = mix(rgb.b, float(sharp.eval(src + shift).b), power * 0.67);
+                }
+                float haze = 0.78 * smoothstep(0.0, 1.0, veil);
+                if (haze > 0.0) rgb = mix(rgb, float3(mist.eval(src).rgb), haze);
+                if (frostLevel > 0.0) rgb = mix(rgb, float3(frosted.eval(src).rgb), frostLevel * 0.85);
+                rgb = mix(rgb, paper, veil);
+                rgb = mix(rgb, tintRgba.rgb, tintRgba.a);
+                rgb += pressure.z * power + selection * (0.16 - 0.18 * rgb);
+                if (d < reach) {
+                    float2 dir = v * inversesqrt(max(0.001, dot(v, v)));
+                    float facing = dot(dir, beam);
+                    float sweep = dot(dir, float2(-beam.y, beam.x));
+                    float spot = smoothstep(0.42, 1.0, facing);
+                    float back = smoothstep(0.57, 1.0, -facing);
+                    float wave = sin(dot(v, float2(8.1, 6.7)) + 4.0 * v.x * v.y + 2.0 * f + dot(beam, v) * 1.3);
+                    float glint = bell((d - 0.66) / 0.61);
+                    float lip = bell((d - bevel * (0.36 + 0.06 * dot(v, tangent))) / max(0.72, 0.098 * bevel));
+                    float sheen = clamp(-n.x * (0.78 - 0.34 * v.y) - 0.55 * n.y * (0.48 + v.x), 0.0, 1.0);
+                    float shine = (0.055 + 0.23 * sheen + 0.13 * back) * glint + (0.035 + 0.1 * sheen) * f;
+                    shine += lip * (0.035 + sheen * sheen * 0.21);
+                    rgb = rgb * (1.0 - 0.11 * bell((d - 0.68 * bevel) / max(1.0, 0.19 * bevel)) * skin) + 0.76 * shine;
+                    float ridge = bell((d - bevel * (0.21 + 0.16 * wave + 0.14 * n.x * n.y)) / max(0.72, 0.072 * bevel));
+                    float glow = exp2(-(5.5 - 1.55 * gain) * d / reach) * skin;
+                    float energy = power * (0.19 + 0.32 * gain) * (0.055 + 1.09 * spot * spot + 0.19 * back + 0.1 * gain);
+                    float brightness = energy * (0.59 * glint + 0.52 * ridge + 0.43 * glow);
+                    float3 color = spectral(0.968 + 0.446 * sweep + 0.05 * n.x * n.y + 0.039 * wave * f);
+                    rgb *= 1.0 - (1.0 - color) * min(0.8, 0.7 * brightness);
+                    rgb += color * brightness * (1.0 - 0.40 * rgb);
+                }
+                return half4(clamp(rgb, 0.0, 1.0), 1.0);
+            }
+            """;
+
+        private void tactileSources(Shader sharp, Shader mist, Shader frosted) {
+            tactile.setInputShader("sharp", sharp);
+            tactile.setInputShader("mist", mist);
+            tactile.setInputShader("frosted", frosted);
+        }
+
+        boolean prepareTactile(Shader sharp, Shader mist, Shader frosted) {
+            if (tactileUnavailable) return false;
+            if (tactile != null) return true;
+            try {
+                tactile = new RuntimeShader(TACTILE);
+                tactileSources(sharp, mist, frosted);
+                return true;
+            } catch (IllegalArgumentException error) {
+                tactile = null;
+                tactileUnavailable = true;
+                Log.w("GlassomUI", "Tactile AGSL unavailable: " + error.getMessage());
+                return false;
+            }
+        }
+
+        private void hit(String name, Ripple input) {
+            if (input == null) tactile.setFloatUniform(name, .5f, .5f, 1f);
+            else tactile.setFloatUniform(name, input.x, input.y, Math.max(0f, Math.min(1f, input.progress)));
+        }
+
+        Shader bindTactile(RectF b, float density, float r, float amount, float frostLevel,
+                           int tint, float tintAlpha, Role role, boolean contrast, int paper, Ripple press, Ripple wake) {
+            tactile.setFloatUniform("paneRect", b.left, b.top, b.width(), b.height());
+            tactile.setFloatUniform("density", density);
+            tactile.setFloatUniform("corner", r / density);
+            tactile.setFloatUniform("veil", contrast ? Math.max(.8f, amount) : amount);
+            tactile.setFloatUniform("frostLevel", frostLevel);
+            tactile.setFloatUniform("tintRgba", Color.red(tint) / 255f, Color.green(tint) / 255f, Color.blue(tint) / 255f, tintAlpha);
+            tactile.setFloatUniform("paper", Color.red(paper) / 255f, Color.green(paper) / 255f, Color.blue(paper) / 255f);
+            tactile.setFloatUniform("contrast", contrast ? 1f : 0f);
+            tactile.setFloatUniform("selection", role == Role.SELECTION ? 1f : 0f);
+            hit("press", contrast ? null : press);
+            hit("wake", contrast ? null : wake);
+            return tactile;
+        }
+
         void sources(Shader sharp, Shader mist, Shader frosted, Shader light) {
+            if (tactile != null) tactileSources(sharp, mist, frosted);
             shader.setInputShader("sharp", sharp);
             shader.setInputShader("mist", mist);
             shader.setInputShader("frosted", frosted);
@@ -780,9 +985,10 @@ public final class GlassOptics {
             return shader;
         }
 
-        Shader bindSlider(RectF b, float density, float value01, int accentColor, boolean darkMode, boolean contrast) {
+        Shader bindSlider(RectF b, float density, float start, float value01, int accentColor, boolean darkMode, boolean contrast) {
             sliderShader.setFloatUniform("bounds", b.left, b.top, b.width(), b.height());
             sliderShader.setFloatUniform("density", density);
+            sliderShader.setFloatUniform("startValue", start);
             sliderShader.setFloatUniform("value", value01);
             sliderShader.setFloatUniform("accentCol",
                 Color.red(accentColor) / 255f, Color.green(accentColor) / 255f, Color.blue(accentColor) / 255f, 1f);

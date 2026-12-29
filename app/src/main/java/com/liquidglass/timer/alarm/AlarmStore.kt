@@ -347,11 +347,24 @@ class AlarmStore(context: Context) {
             .apply()
     }
 
+    @Synchronized
+    fun loadSavedNfcTags(): List<SavedNfcTag> {
+        return SavedNfcTagCodec.decode(prefs.getString(KEY_SAVED_NFC_TAGS, null))
+    }
+
+    @Synchronized
+    fun saveSavedNfcTags(tags: List<SavedNfcTag>) {
+        prefs.edit()
+            .putString(KEY_SAVED_NFC_TAGS, SavedNfcTagCodec.encode(tags))
+            .apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "eomddokddak_alarms_prefs"
         private const val KEY_ALARMS = "alarms_v1"
         private const val KEY_ALARMS_BACKUP = "alarms_v1_backup"
         private const val KEY_SAVED_SOUNDS = "saved_alarm_sounds_v1"
+        private const val KEY_SAVED_NFC_TAGS = "saved_nfc_tags_v1"
         private const val KEY_NEXT_ID = "next_alarm_id"
         private const val KEY_NEXT_GROUP_ID = "next_alarm_group_id"
         private const val KEY_MIGRATED_TO_DE = "migrated_to_device_protected_v1"

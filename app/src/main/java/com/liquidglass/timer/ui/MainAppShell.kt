@@ -69,6 +69,7 @@ import com.liquidglass.timer.alarm.AlarmRingingActivity
 import com.liquidglass.timer.alarm.AlarmUndoToastState
 import com.liquidglass.timer.alarm.RestoredAlarmFocus
 import com.liquidglass.timer.alarm.SavedAlarmSound
+import com.liquidglass.timer.alarm.SavedNfcTag
 import com.liquidglass.timer.model.LiquidThemePalette
 import com.liquidglass.timer.model.TimerUiState
 import com.liquidglass.timer.model.VibrationPattern
@@ -77,6 +78,7 @@ import com.liquidglass.timer.ui.components.AlarmWakeLogSheet
 import com.liquidglass.timer.ui.components.AppSettingsAndUpdateSheet
 import com.liquidglass.timer.ui.components.GlassomStatusToast
 import com.liquidglass.timer.ui.components.GlassomUndoDeleteToast
+import com.liquidglass.timer.ui.components.NfcTagManagerSheet
 import com.liquidglass.timer.ui.components.NfcTagRegisterSheet
 import com.liquidglass.timer.ui.components.SummaryRow
 import com.liquidglass.timer.ui.components.ThemeChoices
@@ -171,6 +173,10 @@ fun MainAppShell(
     savedAlarmSounds: List<SavedAlarmSound> = emptyList(),
     onRecordSavedAlarmSound: (String?, String) -> Unit = { _, _ -> },
     onRemoveSavedAlarmSound: (String) -> Unit = {},
+    savedNfcTags: List<SavedNfcTag> = emptyList(),
+    onSaveNfcTag: (String?, String?) -> Unit = { _, _ -> },
+    onRenameNfcTag: (String?, String?) -> Unit = { _, _ -> },
+    onDeleteNfcTag: (String?) -> Unit = {},
     onAlarmStrengthSample: (Int) -> Unit,
     onAlarmLiveTouchStart: (Int) -> Unit,
     onAlarmLiveTouchEnd: () -> Unit,
@@ -200,6 +206,7 @@ fun MainAppShell(
     var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
     var permissionsInitially by rememberSaveable { mutableStateOf(false) }
     var showWakeLogSheet by rememberSaveable { mutableStateOf(false) }
+    var showNfcManagerSheet by rememberSaveable { mutableStateOf(false) }
     var sessionUnreadLogIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var moreAlarmId by remember { mutableStateOf<Long?>(null) }
     val moreAlarm = alarms.firstOrNull { it.id == moreAlarmId }
@@ -240,6 +247,7 @@ fun MainAppShell(
     val isSettingsVisible = showSettingsSheet || updateState.showAutoPromptDialog
 
     val anyOverlayOpen = nfcRegisterRequest != null ||
+        showNfcManagerSheet ||
         customizerRequest != null ||
         isSettingsVisible ||
         showWakeLogSheet ||
@@ -250,6 +258,7 @@ fun MainAppShell(
 
     BackHandler(enabled = anyOverlayOpen) {
         when {
+            showNfcManagerSheet -> showNfcManagerSheet = false
             nfcRegisterRequest != null -> nfcRegisterRequest = null
             customizerRequest != null -> customizerRequest = null
             isSettingsVisible -> {
@@ -727,6 +736,7 @@ fun MainAppShell(
                     .map { com.liquidglass.timer.alarm.AlarmGroup(it.groupId, it.groupName) }
             },
             savedSounds = savedAlarmSounds,
+            savedNfcTags = savedNfcTags,
             externalCustomTimings = pendingAlarmCustomTimings,
             externalNfcSelection = pendingAlarmNfcSelection,
             onConsumeExternalUpdates = {
@@ -801,6 +811,12 @@ fun MainAppShell(
             onToggleContinuousWearableTest = onToggleContinuousWearableTest,
             onStopWearableTest = onStopWearableTest,
             onRequestCameraPermission = onRequestCameraPermission,
+            savedNfcTags = savedNfcTags,
+            onOpenNfcManager = {
+                showSettingsSheet = false
+                onDismissAutoUpdatePrompt()
+                showNfcManagerSheet = true
+            },
             onToggleAutoUpdate = onToggleAutoUpdate,
             onCheckUpdateNow = onCheckUpdateNow,
             onLoadReleaseHistory = onLoadReleaseHistory,
@@ -856,10 +872,20 @@ fun MainAppShell(
             initialName = nfcReq?.second.orEmpty(),
             scrimAlphaScale = if (editingAlarm != null) 0.42f else 1f,
             onSave = { uid, name ->
+                if (uid != null) onSaveNfcTag(uid, name)
                 pendingAlarmNfcSelection = uid to name
                 nfcRegisterRequest = null
             },
             onDismiss = { nfcRegisterRequest = null }
+        )
+
+        NfcTagManagerSheet(
+            visible = showNfcManagerSheet,
+            tags = savedNfcTags,
+            onSaveTag = { uid, name -> onSaveNfcTag(uid, name) },
+            onRenameTag = { uid, name -> onRenameNfcTag(uid, name) },
+            onDeleteTag = { uid -> onDeleteNfcTag(uid) },
+            onDismiss = { showNfcManagerSheet = false }
         )
         }
     }

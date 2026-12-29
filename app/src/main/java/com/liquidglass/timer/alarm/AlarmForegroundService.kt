@@ -50,6 +50,8 @@ class AlarmForegroundService : Service() {
     private var isForegroundStarted: Boolean = false
     private var lastWearableDeadlineNotified: Boolean = false
     private var lastWearableQueuedCount: Int = 0
+    private var activeRandomKey: Pair<Long, Long>? = null
+    private var activeRandomUri: String? = null
     private var wearablePulseEpisodeStartElapsedMs: Long = 0L
     private var wearablePulseCounter: Int = 0
     private var wearableLastShownElapsedSec: Long = 0L
@@ -320,7 +322,7 @@ class AlarmForegroundService : Service() {
                     lastWearableDeadlineNotified = effect.active.isDeadlineReached
                     lastWearableQueuedCount = effect.active.queuedCount
                     startWearableRingingPulseLoop(effect.active, resetEpisode = true)
-                    startActiveAlertOutput(effect.active.alarm)
+                    startActiveAlertOutput(effect.active)
 
                     if (effect.launchActivity) {
                         launchRingingActivity()
@@ -349,7 +351,7 @@ class AlarmForegroundService : Service() {
                         missionQuietJob = null
                         soundController.setMissionDucked(false)
                         acquireWakeLock()
-                        startActiveAlertOutput(effect.active.alarm)
+                        startActiveAlertOutput(effect.active)
                     }
                     if ((escalatedToDeadline || queueGrew) &&
                         !coordinator.isCapturingDismiss &&
@@ -361,6 +363,9 @@ class AlarmForegroundService : Service() {
 
                 is AlarmRingingCoordinator.Effect.ArmAutoSilence -> {
                     autoSilenceJob?.cancel()
+                    // Keep a wake lock across repeated pre-deadline re-arms so long
+                    // deadline windows stay audible even on aggressive doze devices.
+                    acquireWakeLock()
                     autoSilenceJob = serviceScope.launch {
                         delay(effect.timeoutMs)
                         val timeoutEffects = coordinator.onAutoSilenceTimeout(
@@ -401,6 +406,8 @@ class AlarmForegroundService : Service() {
 
                 is AlarmRingingCoordinator.Effect.ClearActiveAndStopService -> {
                     AlarmRepository.setActiveRinging(null)
+                    activeRandomKey = null
+                    activeRandomUri = null
                     stopWearableRingingPulseLoop(clearNotifications = true)
                     lastWearableDeadlineNotified = false
                     lastWearableQueuedCount = 0
@@ -583,16 +590,36 @@ class AlarmForegroundService : Service() {
         }
     }
 
-    private fun startActiveAlertOutput(alarm: AlarmItem) {
+    private fun startActiveAlertOutput(active: ActiveRingingAlarm) {
+        val alarm = active.alarm
         if (alarm.soundEnabled) {
+            val resolvedUri = if (alarm.isRandomSound) {
+                // Keep one random pick fixed for the entire ring episode (including
+                // deadline re-entry/restart of output), but re-roll on the next ring/snooze.
+                val ringKey = alarm.id to active.triggeredAtMillis
+                if (activeRandomKey == ringKey && activeRandomUri != null) {
+                    activeRandomUri!!
+                } else {
+                    val picked = AlarmRandomSound.resolve(AlarmRepository.savedSounds.value)
+                    activeRandomKey = ringKey
+                    activeRandomUri = picked.uriString
+                    picked.uriString
+                }
+            } else {
+                activeRandomKey = null
+                activeRandomUri = null
+                alarm.soundUri
+            }
             soundController.startAlarmSound(
-                soundUriString = alarm.soundUri,
-                startMs = alarm.soundStartMs,
-                endMs = alarm.soundEndMs,
+                soundUriString = resolvedUri,
+                startMs = if (alarm.isRandomSound) 0L else alarm.soundStartMs,
+                endMs = if (alarm.isRandomSound) 0L else alarm.soundEndMs,
                 volumePercent = alarm.soundVolumePercent,
                 gentleFadeIn = true
             )
         } else {
+            activeRandomKey = null
+            activeRandomUri = null
             soundController.stop()
         }
 

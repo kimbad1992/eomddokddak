@@ -110,31 +110,68 @@ class AlarmWakeDeadlineTest {
     }
 
     @Test
-    fun disabledOrExhaustedSnoozeWaitsForDeadlineThenRetriesWithoutConsumingSnoozes() {
+    fun preDeadlineTimeoutKeepsRingingThenDeadlineFinalRingAndRetriesPreserveEpisode() {
         for (interval in listOf(0, 5)) {
             val coordinator = AlarmRingingCoordinator(zoneId = zone)
             val item = alarm.copy(snoozeMinutes = interval, maxSnoozeCount = 1, deadlineMinuteOfDay = 480)
             coordinator.ring(item)
-            val afterTimeout = coordinator.onAutoSilenceTimeout(1, at(15)) { item }.waiting(item)
-            val waiting = if (interval == 0) afterTimeout else {
-                assertEquals(at(20), afterTimeout.snoozeUntilEpochMillis)
-                coordinator.ring(afterTimeout, at(20))
-                assertFalse(coordinator.active!!.canSnooze)
-                coordinator.onAutoSilenceTimeout(1, at(35)) { afterTimeout }.waiting(afterTimeout)
-            }
-            assertEquals(at(60), waiting.snoozeUntilEpochMillis)
-            assertEquals(AlarmTriggerKind.DEADLINE, waiting.pendingKind)
+            val firstTriggeredAt = coordinator.active!!.triggeredAtMillis
+
+            // 15-minute timeout before the fixed deadline must not silence, auto-snooze, or sleep until deadline.
+            val beforeDeadline = coordinator.onAutoSilenceTimeout(1, at(15)) { item }
+            assertTrue(beforeDeadline.any { it is Effect.ArmAutoSilence && it.timeoutMs == 15 * 60_000L })
+            assertTrue(beforeDeadline.none {
+                it is Effect.SilenceAudioAndVibration || it is Effect.ScheduleSnooze ||
+                    it is Effect.PersistRuntimeState || it is Effect.RecordWakeLog ||
+                    it is Effect.PostMissedAlarmNotification
+            })
+            assertEquals(1L, coordinator.activeAlarmId)
+            assertFalse(coordinator.active!!.isDeadlineReached)
+            assertEquals(firstTriggeredAt, coordinator.active!!.triggeredAtMillis)
+
+            // Deadline arrives while still ringing: mandatory final ring with snooze blocked.
+            val finalRing = coordinator.onDeadlineReachedTick(1, at(60))
+            assertTrue(finalRing.any { it is Effect.UpdateRinging && it.active.isDeadlineReached })
+            assertTrue(finalRing.any { it is Effect.ArmAutoSilence && it.timeoutMs == 15 * 60_000L })
+            assertTrue(coordinator.active!!.isDeadlineReached)
+            assertFalse(coordinator.active!!.canSnooze)
+            assertEquals(firstTriggeredAt, coordinator.active!!.triggeredAtMillis)
+
+            // Duplicate timers at the deadline boundary must not cut the fresh 15-minute final ring.
+            assertTrue(coordinator.onDeadlineReachedTick(1, at(60)).isEmpty())
+            val staleBoundaryTimeout = coordinator.onAutoSilenceTimeout(1, at(60)) { item }
+            assertTrue(staleBoundaryTimeout.any { it is Effect.ArmAutoSilence && it.timeoutMs == 15 * 60_000L })
+            assertTrue(staleBoundaryTimeout.none { it is Effect.SilenceAudioAndVibration })
+            val midFinalTimeout = coordinator.onAutoSilenceTimeout(1, at(61)) { item }
+            assertTrue(midFinalTimeout.any { it is Effect.ArmAutoSilence && it.timeoutMs == 14 * 60_000L })
+            assertTrue(midFinalTimeout.none { it is Effect.SilenceAudioAndVibration })
+            assertTrue(coordinator.active!!.isDeadlineReached)
+
+            // Only after the full 15-minute final ring does it enter the 5-minute retry pause.
+            val waiting = coordinator.onAutoSilenceTimeout(1, at(75)) { item }.waiting(item)
+            assertEquals(at(80), waiting.snoozeUntilEpochMillis)
+            assertEquals(AlarmTriggerKind.RETRY, waiting.pendingKind)
+            assertEquals(0, waiting.snoozeUsedCount)
+            assertEquals(start, waiting.firstTriggeredEpochMillis)
+            assertEquals(at(60), waiting.activeDeadlineEpochMillis)
+            assertNull(coordinator.active)
+
             var next = waiting
             repeat(3) { i ->
-                val ringAt = 60 + i * 20
+                val ringAt = 80 + i * 20
                 coordinator.ring(next, at(ringAt))
                 assertTrue(coordinator.active!!.isDeadlineReached)
                 assertFalse(coordinator.active!!.canSnooze)
+                // Still in the fresh final/retry ring before 15 minutes -> no silence.
+                val early = coordinator.onAutoSilenceTimeout(1, at(ringAt + 14)) { next }
+                assertTrue(early.any { it is Effect.ArmAutoSilence && it.timeoutMs == 60_000L })
+                assertTrue(early.none { it is Effect.SilenceAudioAndVibration })
                 next = coordinator.onAutoSilenceTimeout(1, at(ringAt + 15)) { next }.waiting(next)
                 assertTrue(next.expectsTrigger(AlarmTriggerKind.RETRY, at(ringAt + 20)))
                 assertFalse(next.expectsTrigger(AlarmTriggerKind.DEADLINE, at(60)))
                 assertEquals(waiting.snoozeUsedCount, next.snoozeUsedCount)
                 assertEquals(start, next.firstTriggeredEpochMillis)
+                assertEquals(at(60), next.activeDeadlineEpochMillis)
                 assertNull(coordinator.active)
             }
         }
@@ -171,7 +208,12 @@ class AlarmWakeDeadlineTest {
             assertTrue(restart.isDeadline)
             assertEquals(start, restart.alarm.firstTriggeredEpochMillis)
         }
-        assertEquals(at(15), (recover(alarm, 10) as Action.ScheduleSnooze).snoozeAtMillis)
+        val resumedBeforeDeadline = recover(alarm, 10) as Action.FireMissedWithinGrace
+        assertFalse(resumedBeforeDeadline.isDeadline)
+        assertFalse(resumedBeforeDeadline.isSnooze)
+        assertEquals(start, resumedBeforeDeadline.missedAtMillis)
+        assertEquals(at(15), resumedBeforeDeadline.alarm.activeDeadlineEpochMillis)
+        assertEquals(start, resumedBeforeDeadline.alarm.firstTriggeredEpochMillis)
         assertTrue((recover(alarm, 16) as Action.FireMissedWithinGrace).isDeadline)
         assertTrue(recover(alarm, 25) is Action.MarkMissedAndReschedule)
     }
@@ -190,10 +232,16 @@ class AlarmWakeDeadlineTest {
         assertEquals(listOf(2L), coordinator.queuedAlarmIds)
         val effects = coordinator.onTrigger(saved, 2, true, true, false, at(2)) { first }
         assertTrue(effects.none { it is Effect.RecordWakeLog })
-        assertEquals(at(15), effects.filterIsInstance<Effect.ScheduleSnooze>().single().snoozeTriggerMillis)
+        // The preempted deadline mission A is requeued once without auto-snooze or silent waiting.
+        assertTrue(effects.none { it is Effect.ScheduleSnooze && it.alarmId == 1L })
+        val requeuedA = effects.filterIsInstance<Effect.PersistRuntimeState>().single { it.alarmId == 1L }
+        assertNull(requeuedA.snoozeUntilEpochMillis)
+        assertEquals(0, requeuedA.snoozeUsedCount)
+        assertEquals(at(15), requeuedA.activeDeadlineEpochMillis)
+        assertEquals(start, requeuedA.firstTriggeredEpochMillis)
         assertEquals(2L, coordinator.activeAlarmId)
         assertTrue(coordinator.active!!.isDeadlineReached)
-        assertTrue(coordinator.queuedAlarmIds.isEmpty())
+        assertEquals(listOf(1L), coordinator.queuedAlarmIds)
     }
 
     @Test

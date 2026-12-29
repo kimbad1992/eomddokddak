@@ -178,6 +178,7 @@ object SavedAlarmSoundLibrary {
 
     fun isReusableCustomSound(uriString: String?): Boolean {
         if (uriString.isNullOrBlank()) return false
+        if (AlarmRandomSound.isRandomUri(uriString)) return false
         return BuiltInAlarmSound.fromUri(uriString) == null
     }
 
@@ -243,6 +244,7 @@ object AlarmMediaHelper {
 
     fun isCustomLocalMedia(uriString: String?): Boolean {
         if (uriString.isNullOrBlank()) return false
+        if (AlarmRandomSound.isRandomUri(uriString)) return false
         if (BuiltInAlarmSound.fromUri(uriString) != null) return false
         return uriString.startsWith("file:") || uriString.contains("document") || uriString.contains("external")
     }

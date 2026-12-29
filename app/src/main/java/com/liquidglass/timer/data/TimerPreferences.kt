@@ -36,7 +36,11 @@ class TimerPreferences(context: Context) {
         set(value) = prefs.edit().putString("glass_style", value.name).apply()
 
     private val opacityKey: String
-        get() = if (glassStyle == GlassStyle.Dew) "dew_opacity" else KEY_GLASS_OPACITY
+        get() = when (glassStyle) {
+            GlassStyle.Prism -> KEY_GLASS_OPACITY
+            GlassStyle.Dew -> KEY_DEW_OPACITY
+            GlassStyle.Tactile -> KEY_TACTILE_OPACITY
+        }
 
     var glassOpacity: Int
         get() = prefs.getInt(opacityKey, glassStyle.defaultOpacity).coerceIn(0, 100)
@@ -77,6 +81,8 @@ class TimerPreferences(context: Context) {
         private const val KEY_CUSTOM_VIBRATION_TIMINGS = "custom_vibration_timings"
         private const val KEY_THEME_PALETTE = "theme_palette"
         private const val KEY_GLASS_OPACITY = "glass_opacity"
+        private const val KEY_DEW_OPACITY = "dew_opacity"
+        private const val KEY_TACTILE_OPACITY = "tactile_opacity"
         private const val KEY_REAR_DISPLAY_ENABLED = "rear_display_enabled"
         private const val KEY_WEARABLE_BRIDGE_ENABLED = "wearable_bridge_enabled"
         private const val KEY_WEARABLE_REPEAT_INTERVAL_SEC = "wearable_repeat_interval_sec"

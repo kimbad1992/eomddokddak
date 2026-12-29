@@ -21,24 +21,40 @@ import android.os.HandlerThread
 import android.util.Log
 import android.util.Size
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.coroutines.resume
-import kotlin.math.abs
 
 /**
  * Lightweight dependency-free Camera2 front-camera single-frame capturer triggered when
  * an alarm is dismissed. Captures an upright, front-mirrored wake-up verification photo
  * into private app storage (`filesDir/alarm_logs/wake_<id>.jpg`) with a strict 2.2s
  * timeout so alarm dismissal never stalls even on devices without a front camera.
+ *
+ * Uses the widest front lens/supported lowest zoom ratio (including < 1.0 ultra-wide)
+ * when available, matching JPEG size to the sensor aspect to avoid unnecessary crop,
+ * and safely falls back to standard 1.0x front capture on unsupported/error paths.
  */
 object FrontCameraWakeCapture {
     private const val TAG = "FrontCameraWakeCapture"
     private const val CAPTURE_TIMEOUT_MS = 2_200L
+
+    private data class CameraEntry(
+        val descriptor: FrontCameraDescriptor,
+        val characteristics: CameraCharacteristics
+    )
+
+    private data class CaptureAttempt(
+        val entry: CameraEntry,
+        val zoomRatio: Float?
+    )
 
     fun hasCameraPermission(context: Context): Boolean {
         return ContextCompat.checkSelfPermission(
@@ -55,24 +71,100 @@ object FrontCameraWakeCapture {
 
         return withContext(Dispatchers.IO) {
             withTimeoutOrNull(CAPTURE_TIMEOUT_MS) {
-                captureSingleFrameInternal(context.applicationContext, outputFile)
+                captureWithWidestFrontFallback(context.applicationContext, outputFile)
             }
         }
     }
 
     @SuppressLint("MissingPermission")
-    private suspend fun captureSingleFrameInternal(context: Context, outputFile: File): String? {
+    private suspend fun captureWithWidestFrontFallback(context: Context, outputFile: File): String? {
         val manager = context.getSystemService(CameraManager::class.java) ?: return null
-        val (cameraId, characteristics) = pickFrontOrFallbackCamera(manager) ?: run {
+        val entries = readCameraEntries(manager)
+        if (entries.isEmpty()) {
             Log.w(TAG, "No usable camera found for wake photo")
             return null
         }
 
-        val isFront = characteristics.get(CameraCharacteristics.LENS_FACING) ==
-            CameraCharacteristics.LENS_FACING_FRONT
+        val primary = FrontCameraOpticsPolicy.selectCamera(entries.map { it.descriptor }) ?: return null
+        val standard = FrontCameraOpticsPolicy.selectStandardFallback(entries.map { it.descriptor })
+        val attempts = ArrayList<CaptureAttempt>(2)
+        entries.firstOrNull { it.descriptor.cameraId == primary.descriptor.cameraId }?.let { entry ->
+            val zoomRange = entry.characteristics.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+            val primaryZoom = if (zoomRange != null) {
+                primary.zoomRatio.coerceIn(zoomRange.lower, zoomRange.upper)
+            } else {
+                null
+            }
+            attempts.add(CaptureAttempt(entry, primaryZoom))
+        }
+        if (standard != null) {
+            entries.firstOrNull { it.descriptor.cameraId == standard.descriptor.cameraId }?.let { entry ->
+                val zoomRange = entry.characteristics.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+                // Standard fallback uses the camera's default zoom (no widened ratio).
+                val fallbackZoom = if (zoomRange != null &&
+                    (entry.descriptor.cameraId != primary.descriptor.cameraId || primary.zoomRatio != 1f)
+                ) {
+                    if (zoomRange.contains(1f)) 1f else null
+                } else {
+                    null
+                }
+                val duplicate = attempts.any {
+                    it.entry.descriptor.cameraId == entry.descriptor.cameraId &&
+                        it.zoomRatio == fallbackZoom
+                }
+                if (!duplicate) attempts.add(CaptureAttempt(entry, fallbackZoom))
+            }
+        }
+
+        for (attempt in attempts) {
+            currentCoroutineContext().ensureActive()
+            val result = captureSingleFrameInternal(manager, attempt, outputFile)
+            if (result != null) return result
+        }
+        return null
+    }
+
+    private fun readCameraEntries(manager: CameraManager): List<CameraEntry> {
+        val ids = runCatching { manager.cameraIdList }.getOrNull() ?: return emptyList()
+        return ids.mapNotNull { id ->
+            val chars = runCatching { manager.getCameraCharacteristics(id) }.getOrNull() ?: return@mapNotNull null
+            val facing = chars.get(CameraCharacteristics.LENS_FACING)
+            val physicalSize = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+            val focalLengths = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+            val minFocal = focalLengths?.filter { it > 0f }?.minOrNull()
+            val activeArray = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+            val zoomRange = chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+            // When supported, use the lowest supported zoom ratio (some wide/ultra-wide
+            // front cameras report minimum ratios below 1.0).
+            val minZoom = zoomRange?.lower?.takeIf { it.isFinite() && it > 0f } ?: 1f
+            CameraEntry(
+                descriptor = FrontCameraDescriptor(
+                    cameraId = id,
+                    isFront = facing == CameraCharacteristics.LENS_FACING_FRONT,
+                    sensorWidthMm = physicalSize?.width,
+                    sensorHeightMm = physicalSize?.height,
+                    minFocalLengthMm = minFocal,
+                    activeArrayWidth = activeArray?.width(),
+                    activeArrayHeight = activeArray?.height(),
+                    minZoomRatio = minZoom
+                ),
+                characteristics = chars
+            )
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun captureSingleFrameInternal(
+        manager: CameraManager,
+        attempt: CaptureAttempt,
+        outputFile: File
+    ): String? {
+        val cameraId = attempt.entry.descriptor.cameraId
+        val characteristics = attempt.entry.characteristics
+        val isFront = attempt.entry.descriptor.isFront
         val sensorOrientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
         val streamMap = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-        val jpegSize = pickCompactJpegSize(streamMap?.getOutputSizes(ImageFormat.JPEG))
+        val jpegSize = pickJpegSize(streamMap?.getOutputSizes(ImageFormat.JPEG), attempt.entry.descriptor)
 
         val thread = HandlerThread("EomddokddakWakeCam").apply { start() }
         val handler = Handler(thread.looper)
@@ -114,8 +206,21 @@ object FrontCameraWakeCapture {
                                 addTarget(imageReader.surface)
                                 set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
                                 set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
-                                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                                val afModes = characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
+                                val afMode = when {
+                                    afModes == null || afModes.contains(CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE) ->
+                                        CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                                    afModes.contains(CaptureRequest.CONTROL_AF_MODE_AUTO) ->
+                                        CaptureRequest.CONTROL_AF_MODE_AUTO
+                                    else -> CaptureRequest.CONTROL_AF_MODE_OFF
+                                }
+                                set(CaptureRequest.CONTROL_AF_MODE, afMode)
                                 set(CaptureRequest.JPEG_QUALITY, 82.toByte())
+                                // Applying CONTROL_ZOOM_RATIO alone leaves SCALER_CROP_REGION at
+                                // its full-active-array default, so no extra crop is introduced.
+                                attempt.zoomRatio?.let { zoom ->
+                                    runCatching { set(CaptureRequest.CONTROL_ZOOM_RATIO, zoom) }
+                                }
                             }
                             // Brief warm-up delay lets AE settle on real hardware & virtual AVD cameras
                             handler.postDelayed({
@@ -159,6 +264,8 @@ object FrontCameraWakeCapture {
                 mirrorHorizontally = isFront
             )
             outputFile.absolutePath
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Front camera capture aborted: ${e.message}")
             null
@@ -176,11 +283,17 @@ object FrontCameraWakeCapture {
         cameraId: String,
         handler: Handler
     ): CameraDevice? = suspendCancellableCoroutine { cont ->
-        var resumed = false
+        var completed = false
         fun finishOnce(dev: CameraDevice?) {
-            if (!resumed && cont.isActive) {
-                resumed = true
+            if (completed) {
+                dev?.close()
+                return
+            }
+            completed = true
+            if (cont.isActive) {
                 cont.resume(dev)
+            } else {
+                dev?.close()
             }
         }
         try {
@@ -188,6 +301,8 @@ object FrontCameraWakeCapture {
                 cameraId,
                 object : CameraDevice.StateCallback() {
                     override fun onOpened(camera: CameraDevice) {
+                        // If the capture timed out/cancelled before this callback arrived,
+                        // close the late-opened camera instead of leaking it.
                         finishOnce(camera)
                     }
 
@@ -203,37 +318,20 @@ object FrontCameraWakeCapture {
                 },
                 handler
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "openCamera failed: ${e.message}")
             finishOnce(null)
         }
     }
 
-    private fun pickFrontOrFallbackCamera(
-        manager: CameraManager
-    ): Pair<String, CameraCharacteristics>? {
-        val ids = runCatching { manager.cameraIdList }.getOrNull() ?: return null
-        var fallback: Pair<String, CameraCharacteristics>? = null
-        for (id in ids) {
-            val chars = runCatching { manager.getCameraCharacteristics(id) }.getOrNull() ?: continue
-            val facing = chars.get(CameraCharacteristics.LENS_FACING)
-            if (facing == CameraCharacteristics.LENS_FACING_FRONT) {
-                return id to chars
-            }
-            if (fallback == null) {
-                fallback = id to chars
-            }
-        }
-        return fallback
-    }
-
-    private fun pickCompactJpegSize(sizes: Array<Size>?): Size {
-        if (sizes.isNullOrEmpty()) return Size(640, 480)
-        // Prefer a compact photo around 640~960px long edge for fast capture and small disk footprint
-        return sizes.minByOrNull { size ->
-            val longEdge = maxOf(size.width, size.height)
-            abs(longEdge - 720)
-        } ?: Size(640, 480)
+    private fun pickJpegSize(sizes: Array<Size>?, descriptor: FrontCameraDescriptor): Size {
+        val chosen = FrontCameraOpticsPolicy.selectJpegSize(
+            sizes?.map { it.width to it.height }.orEmpty(),
+            descriptor.sensorAspectRatio
+        )
+        return Size(chosen.first, chosen.second)
     }
 
     private fun saveUprightJpeg(

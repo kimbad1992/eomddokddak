@@ -99,8 +99,11 @@ data class AlarmItem(
     val memoSingleLine: String
         get() = trimmedMemo.replace(Regex("\\s*\\r?\\n\\s*"), " · ")
 
+    val isRandomSound: Boolean
+        get() = AlarmRandomSound.isRandomUri(soundUri)
+
     val hasCustomSoundClip: Boolean
-        get() = soundStartMs > 0L || soundEndMs > 0L
+        get() = !isRandomSound && (soundStartMs > 0L || soundEndMs > 0L)
 
     val soundClipLabel: String?
         get() = if (!hasCustomSoundClip) {
@@ -246,6 +249,99 @@ data class SavedAlarmSound(
     val title: String,
     val addedAtMillis: Long = 0L
 )
+
+/** Locally registered NFC tag UID + friendly name, reusable across alarm missions. */
+data class SavedNfcTag(
+    val uid: String,
+    val name: String,
+    val addedAtMillis: Long = 0L
+) {
+    val displayName: String
+        get() = name.ifBlank { "NFC 태그" }
+}
+
+/** Pure-Kotlin normalization/upsert/remove rules for the saved NFC tag library. */
+object SavedNfcTagLibrary {
+    fun normalizeUid(raw: String?): String = raw?.trim()?.uppercase(java.util.Locale.US).orEmpty()
+
+    fun normalizeName(raw: String?, uid: String): String {
+        return raw?.trim()?.takeIf { it.isNotBlank() }
+            ?: "NFC 태그 ${uid.filter { it.isLetterOrDigit() }.takeLast(4)}"
+    }
+
+    fun find(existing: List<SavedNfcTag>, uid: String?): SavedNfcTag? {
+        val normalized = normalizeUid(uid)
+        if (normalized.isEmpty()) return null
+        return existing.firstOrNull { normalizeUid(it.uid) == normalized }
+    }
+
+    fun upsert(
+        existing: List<SavedNfcTag>,
+        uid: String?,
+        name: String?,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Pair<List<SavedNfcTag>, SavedNfcTag?> {
+        val normalizedUid = normalizeUid(uid)
+        if (normalizedUid.isEmpty() || normalizedUid.length > 96) return existing to null
+        val cleanName = normalizeName(name, normalizedUid).take(40)
+        val current = find(existing, normalizedUid)
+        if (current != null) {
+            val updated = current.copy(name = cleanName)
+            return existing.map { if (normalizeUid(it.uid) == normalizedUid) updated else it } to updated
+        }
+        val created = SavedNfcTag(uid = normalizedUid, name = cleanName, addedAtMillis = nowMillis.coerceAtLeast(0L))
+        val next = listOf(created) + existing
+        return next to created
+    }
+
+    fun rename(existing: List<SavedNfcTag>, uid: String?, name: String?): List<SavedNfcTag> {
+        val normalizedUid = normalizeUid(uid)
+        if (normalizedUid.isEmpty()) return existing
+        val cleanName = normalizeName(name, normalizedUid).take(40)
+        return existing.map {
+            if (normalizeUid(it.uid) == normalizedUid) it.copy(name = cleanName) else it
+        }
+    }
+
+    fun remove(existing: List<SavedNfcTag>, uid: String?): List<SavedNfcTag> {
+        val normalizedUid = normalizeUid(uid)
+        if (normalizedUid.isEmpty()) return existing
+        return existing.filterNot { normalizeUid(it.uid) == normalizedUid }
+    }
+}
+
+/** Line-delimited persistence codec for [SavedNfcTag] entries. */
+object SavedNfcTagCodec {
+    private const val VERSION = "nfc1"
+
+    fun encode(tags: List<SavedNfcTag>): String {
+        return tags.joinToString("\n") { tag ->
+            listOf(
+                VERSION,
+                AlarmCodec.escape(tag.uid),
+                AlarmCodec.escape(tag.name),
+                tag.addedAtMillis.coerceAtLeast(0L).toString()
+            ).joinToString("|")
+        }
+    }
+
+    fun decode(raw: String?): List<SavedNfcTag> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val seen = LinkedHashSet<String>()
+        val result = ArrayList<SavedNfcTag>()
+        for (line in raw.lineSequence()) {
+            if (line.isBlank()) continue
+            val parts = line.split('|')
+            if (parts.size < 4 || parts[0] != VERSION) continue
+            val uid = SavedNfcTagLibrary.normalizeUid(AlarmCodec.unescape(parts[1]))
+            if (uid.isEmpty() || uid.length > 96 || !seen.add(uid)) continue
+            val name = SavedNfcTagLibrary.normalizeName(AlarmCodec.unescape(parts[2]), uid).take(40)
+            val addedAt = parts[3].toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+            result.add(SavedNfcTag(uid = uid, name = name, addedAtMillis = addedAt))
+        }
+        return result
+    }
+}
 
 data class AlarmPreviewConfig(
     val soundEnabled: Boolean,
