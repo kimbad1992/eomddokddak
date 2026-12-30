@@ -1,5 +1,6 @@
 package com.liquidglass.timer.alarm
 
+import java.time.LocalDate
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.UserManager
@@ -9,10 +10,11 @@ import com.liquidglass.timer.model.encodeTimings
 
 /**
  * Pure-Kotlin line-delimited serializer for AlarmItem lists, compatible with v1 through v8.
+ * Version 10 appends date exclusions and booking warnings.
  * Version 9 stores a fixed minute of day in the former offset slot.
  */
 object AlarmCodec {
-    private const val CURRENT_VERSION = 9
+    private const val CURRENT_VERSION = 10
 
     fun encode(alarms: List<AlarmItem>): String {
         return alarms.joinToString("\n") { alarm ->
@@ -58,7 +60,11 @@ object AlarmCodec {
                 if (alarm.shouldDeleteAfterRing) "1" else "0",
                 escape(alarm.memo),
                 // v8 per-alarm sound volume & loudness boost (10..200%)
-                AlarmAudioUtils.clampSoundVolumePercent(alarm.soundVolumePercent).toString()
+                AlarmAudioUtils.clampSoundVolumePercent(alarm.soundVolumePercent).toString(),
+                alarm.pauses.joinToString(";") {
+                    listOf(it.start, it.end, it.groupId, it.vacation).joinToString(",")
+                },
+                alarm.precisions.entries.joinToString(";") { it.key.name + "," + it.value.name }
             ).joinToString("|")
         }
     }
@@ -175,7 +181,21 @@ object AlarmCodec {
             groupName = groupName,
             scheduledTriggerEpochMillis = scheduledTriggerEpoch,
             deleteAfterRing = deleteAfterRing,
-            memo = memo
+            memo = memo,
+            pauses = if (version < 10) emptySet() else parts.getOrNull(35).orEmpty().split(';')
+                .filter { it.isNotBlank() }.mapNotNull { entry ->
+                    runCatching {
+                        val (start, end, owner, vacation) = entry.split(',')
+                        AlarmPause(LocalDate.parse(start), LocalDate.parse(end), owner.toLong(), vacation.toBooleanStrict())
+                    }.getOrNull()
+                }.toSet(),
+            precisions = if (version < 10) emptyMap() else parts.getOrNull(36).orEmpty().split(';')
+                .filter { it.isNotBlank() }.mapNotNull { entry ->
+                    runCatching {
+                        val (kind, result) = entry.split(',')
+                        AlarmTriggerKind.valueOf(kind) to AlarmSchedulePrecision.valueOf(result)
+                    }.getOrNull()
+                }.toMap()
         )
     }
 

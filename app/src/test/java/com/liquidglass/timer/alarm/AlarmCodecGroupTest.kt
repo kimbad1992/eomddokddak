@@ -7,7 +7,7 @@ import org.junit.Test
 class AlarmCodecGroupTest {
 
     @Test
-    fun groupedAlarmRoundTripsThroughCodecV9() {
+    fun groupedAlarmRoundTripsThroughCurrentCodec() {
         val alarm = AlarmItem(
             id = 101L,
             hour = 7,
@@ -31,7 +31,7 @@ class AlarmCodecGroupTest {
         assertEquals(1_800_000_000_000L, decoded[0].scheduledTriggerEpochMillis)
         assertEquals(true, decoded[0].deleteAfterRing)
         assertEquals("약 먹기\n여권|충전기\\챙기기", decoded[0].memo)
-        assertTrue(encoded.startsWith("v9|"))
+        assertTrue(encoded.startsWith("v10|"))
     }
 
     @Test

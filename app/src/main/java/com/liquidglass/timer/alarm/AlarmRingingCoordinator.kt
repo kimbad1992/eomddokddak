@@ -213,7 +213,7 @@ class AlarmRingingCoordinator(
                     )
                 }
             }
-            val updatedActive = current.copy(queuedCount = pendingQueue.size)
+            val updatedActive = current.copy(queuedCount = pendingQueue.size, queuedIds = queuedAlarmIds.toSet())
             active = updatedActive
             effects += Effect.UpdateRinging(updatedActive)
             return effects
@@ -457,7 +457,7 @@ class AlarmRingingCoordinator(
         if (lookupAlarm(alarmId)?.hasMissionInProgress == true) return emptyList()
         val removed = pendingQueue.removeAll { it.alarmId == alarmId }
         return if (removed && current != null) {
-            val updated = current.copy(queuedCount = pendingQueue.size)
+            val updated = current.copy(queuedCount = pendingQueue.size, queuedIds = queuedAlarmIds.toSet())
             active = updated
             listOf(Effect.UpdateRinging(updated))
         } else {
@@ -677,7 +677,8 @@ class AlarmRingingCoordinator(
             isDeadlineReached = deadlineReached,
             isTestSimulation = isTest,
             missionQuietUntilEpochMillis = null,
-            queuedCount = pendingQueue.size
+            queuedCount = pendingQueue.size,
+            queuedIds = queuedAlarmIds.toSet()
         )
         active = ringing
         captureInput = null

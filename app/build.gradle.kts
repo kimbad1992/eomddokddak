@@ -29,8 +29,8 @@ android {
         applicationId = "com.liquidglass.timer"
         minSdk = 31
         targetSdk = 36
-        versionCode = 14
-        versionName = "1.9.0"
+        versionCode = 16
+        versionName = "2.0.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -105,6 +105,7 @@ dependencies {
 }
 
 val alarmReliabilityTestClasses = listOf(
+    "com.liquidglass.timer.alarm.AlarmPausesTest",
     "com.liquidglass.timer.alarm.AlarmScheduleCalculatorTest",
     "com.liquidglass.timer.alarm.AlarmSchedulePolicyTest",
     "com.liquidglass.timer.alarm.AlarmWakeDeadlineTest",

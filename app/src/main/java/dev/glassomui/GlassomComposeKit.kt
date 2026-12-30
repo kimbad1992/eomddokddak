@@ -1564,6 +1564,7 @@ fun GlassomSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     maxHeightFraction: Float = 0.62f,
+    horizontalPadding: Dp = 20.dp,
     scrimAlphaScale: Float = 1f,
     scrollState: ScrollState = rememberScrollState(),
     headerSubContent: (@Composable ColumnScope.() -> Unit)? = null,
@@ -1656,7 +1657,7 @@ fun GlassomSheet(
                             frostLevel = GlassomTokens.Optics.LAYER2_FROST_STRENGTH,
                         )
                         .clip(RoundedCornerShape(radius))
-                        .padding(horizontal = 20.dp, vertical = if (isImeVisible) 14.dp else 18.dp),
+                        .padding(horizontal = horizontalPadding, vertical = if (isImeVisible) 14.dp else 18.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),

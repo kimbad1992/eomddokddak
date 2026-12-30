@@ -97,6 +97,10 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
+    fun editPauses(edit: PauseEdit) {
+        showBanner(AlarmScheduler.applyPauses(appContext, edit))
+    }
+
     fun saveAlarm(draft: AlarmItem) {
         stopPreview()
         if (openPendingMission(draft.id)) return
@@ -106,7 +110,12 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val randomSound = AlarmRandomSound.isRandomUri(draft.soundUri)
-        val normalized = resolveGroup(draft).copy(
+        val grouped = resolveGroup(draft)
+        val normalized = grouped.copy(
+            pauses = grouped.pauses.filterTo(mutableSetOf()) {
+                grouped.isRepeating && (it.groupId == 0L || it.groupId == grouped.groupId)
+            },
+            precisions = emptyMap(),
             enabled = true,
             soundUri = if (randomSound) AlarmRandomSound.RANDOM_URI else draft.soundUri,
             soundTitle = if (randomSound) AlarmRandomSound.RANDOM_TITLE else draft.soundTitle,

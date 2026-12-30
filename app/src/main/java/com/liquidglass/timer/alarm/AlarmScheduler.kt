@@ -24,6 +24,28 @@ object AlarmScheduler {
     const val EXTRA_EXPECTED_AT = "scheduled_at"
     const val EXTRA_RESUME_EPISODE = "resume_episode"
 
+    @Synchronized
+    fun applyPauses(context: Context, edit: PauseEdit): String {
+        val active = AlarmRepository.activeRinging.value
+        val changed = edit.changes(AlarmRepository.alarms.value.outsideQueue(active), ZonedDateTime.now(), active?.alarm?.id)
+        if (changed.isEmpty()) return "변경할 반복 알람이 없습니다"
+        // Commit dates and expected timestamps together before replacing any PendingIntent.
+        AlarmRepository.upsertAll(changed, synchronous = true)
+        var precision = AlarmSchedulePrecision.EXACT
+        var first: Long? = null
+        for (alarm in changed) {
+            val at = alarm.scheduledTriggerEpochMillis?.takeIf { alarm.enabled } ?: continue
+            val result = installPrimary(context, alarm, at, alreadyStored = true)
+            precision = AlarmSchedulePolicy.combine(precision, result.precision)
+            first = minOf(first ?: at, at)
+        }
+        val action = if (edit.remove) "건너뛰기 취소" else "건너뛰기 설정"
+        val label = "알람 ${changed.size}개 · $action"
+        return first?.let {
+            AlarmSchedulePolicy.notice(label, precision, AlarmScheduleCalculator.formatRemainingUntil(it))
+        } ?: label
+    }
+
     fun schedulePrimary(
         context: Context,
         alarm: AlarmItem,
@@ -48,10 +70,11 @@ object AlarmScheduler {
         context: Context,
         alarm: AlarmItem,
         at: Long,
-        synchronous: Boolean = true
+        synchronous: Boolean = true,
+        alreadyStored: Boolean = false
     ): AlarmScheduleResult {
         val plan = AlarmSchedulePolicy.planPrimaryInstall(alarm, at)
-        AlarmRepository.updateScheduledTrigger(alarm.id, at, synchronous = synchronous)
+        if (!alreadyStored) AlarmRepository.updateScheduledTrigger(alarm.id, at, synchronous = synchronous)
         val primaryPrecision = scheduleEvent(context, alarm.id, plan.primaryAtMillis, AlarmTriggerKind.PRIMARY)
         var deadlineAt: Long? = null
         var deadlinePrecision: AlarmSchedulePrecision? = null
@@ -89,9 +112,11 @@ object AlarmScheduler {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
         } catch (_: Exception) {
-            return AlarmSchedulePrecision.FAILED
+            null
         }
-        return scheduleExact(context, at, pending)
+        val result = if (pending == null) AlarmSchedulePrecision.FAILED else scheduleExact(context, at, pending)
+        AlarmRepository.recordPrecision(alarmId, kind, result)
+        return result
     }
 
     private fun cancelEvent(context: Context, alarmId: Long, kind: AlarmTriggerKind) {

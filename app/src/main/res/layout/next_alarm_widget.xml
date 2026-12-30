@@ -1,0 +1,18 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_panel" android:orientation="vertical" android:gravity="center_vertical"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:paddingHorizontal="12dp" android:background="@drawable/widget_panel">
+    <TextView android:id="@+id/widget_date" android:text="다음 알람 · 금요일"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:singleLine="true" android:textSize="12sp" android:textColor="#244574" />
+    <TextView android:id="@+id/widget_time" android:text="오전 7:00"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:singleLine="true" android:textSize="18sp" android:textStyle="bold"
+        android:ellipsize="end" android:textColor="#10203D" />
+    <TextView android:id="@+id/widget_second" android:visibility="gone"
+        android:layout_width="match_parent" android:layout_height="40dp"
+        android:gravity="center_vertical" android:singleLine="true" android:ellipsize="end" android:textSize="14sp" />
+    <TextView android:id="@+id/widget_third" android:visibility="gone"
+        android:layout_width="match_parent" android:layout_height="40dp"
+        android:gravity="center_vertical" android:singleLine="true" android:ellipsize="end" android:textSize="14sp" />
+</LinearLayout>

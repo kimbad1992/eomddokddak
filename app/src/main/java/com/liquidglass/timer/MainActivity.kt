@@ -1,6 +1,9 @@
 package com.liquidglass.timer
 
 import android.Manifest
+import android.content.Intent
+import androidx.compose.runtime.LaunchedEffect
+import com.liquidglass.timer.alarm.NextAlarmSurfaces
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
@@ -32,6 +35,19 @@ import com.liquidglass.timer.viewmodel.TimerViewModel
 
 class MainActivity : ComponentActivity() {
 
+    private var openAlarmId by mutableStateOf<Long?>(null)
+
+    private fun routeAlarm(intent: Intent) {
+        if (intent.action == NextAlarmSurfaces.ACTION_OPEN) {
+            openAlarmId = intent.data?.lastPathSegment?.toLongOrNull()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        routeAlarm(intent)
+    }
+
     private var onPermissionRefreshed: (() -> Unit)? = null
 
     private val notificationPermissionLauncher = registerForActivityResult(
@@ -44,6 +60,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) routeAlarm(intent)
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
@@ -74,6 +91,10 @@ class MainActivity : ComponentActivity() {
 
             var permissionStatus by remember {
                 mutableStateOf(AlarmPermissionHelper.checkStatus(this))
+            }
+
+            LaunchedEffect(timerState.themePalette, permissionStatus) {
+                NextAlarmSurfaces.refresh(this@MainActivity)
             }
 
             DisposableEffect(Unit) {
@@ -152,6 +173,9 @@ class MainActivity : ComponentActivity() {
                     onStopTimerAlarm = timerViewModel::stopAlarm,
                     onAddOneMinute = timerViewModel::addOneMinute,
                     onCreateAlarmDraft = alarmViewModel::createNewDraft,
+                    onEditPauses = alarmViewModel::editPauses,
+                    openAlarmId = openAlarmId,
+                    onAlarmOpened = { openAlarmId = null },
                     onSaveAlarm = alarmViewModel::saveAlarm,
                     onToggleAlarm = alarmViewModel::toggleAlarm,
                     onToggleAlarmGroup = alarmViewModel::setGroupEnabled,

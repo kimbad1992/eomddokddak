@@ -34,7 +34,10 @@ class AlarmReceiver : BroadcastReceiver() {
                 } catch (_: Exception) {
                     runCatching {
                         AlarmRepository.initialize(appContext)
-                        AlarmNotificationHelper.postEmergencyFallbackAlarmNotification(appContext, alarmId)
+                        val event = AlarmTriggerKind.entries.firstOrNull { it.name == kind }
+                        if (event != null && AlarmRepository.getById(alarmId)?.expectsTrigger(event, expectedAt) == true) {
+                            AlarmNotificationHelper.postEmergencyFallbackAlarmNotification(appContext, alarmId)
+                        }
                     }
                     AlarmWakeLockHolder.releaseHandoff()
                 }

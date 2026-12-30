@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -86,6 +87,9 @@ import com.liquidglass.timer.alarm.AlarmItem
 import com.liquidglass.timer.alarm.AlarmPermissionStatus
 import com.liquidglass.timer.alarm.AlarmScheduleCalculator
 import com.liquidglass.timer.alarm.RestoredAlarmFocus
+import com.liquidglass.timer.alarm.upcomingAlarms
+import com.liquidglass.timer.alarm.AlarmSchedulePrecision
+import com.liquidglass.timer.ui.components.pauseLabel
 import com.liquidglass.timer.ui.components.CenteredText
 import com.liquidglass.timer.ui.components.scrollEdgeBlurFade
 import com.liquidglass.timer.ui.theme.ClockDigits
@@ -115,6 +119,9 @@ fun AlarmScreen(
     onToggleAlarm: (Long, Boolean) -> Unit,
     onToggleGroup: (Long, Boolean) -> Unit,
     onMore: (AlarmItem) -> Unit,
+    onMoreGroup: (Long) -> Unit,
+    activeId: Long?,
+    externalFocus: RestoredAlarmFocus?,
     onCancelSnooze: (Long) -> Unit,
     modifier: Modifier = Modifier,
     restoredHighlightTokens: Map<Long, Long> = emptyMap(),
@@ -141,12 +148,10 @@ fun AlarmScreen(
 
     val missing = remember(permissionStatus) { permissionStatus.missingAlarmPermissions }
 
-    val nextScheduledPair = remember(alarms, nowMillis) {
-        alarms
-            .filter { it.enabled }
-            .map { alarm -> alarm to AlarmScheduleCalculator.computeNextTriggerMillis(alarm) }
-            .minByOrNull { it.second }
+    val upcoming = remember(alarms, nowMillis, activeId) {
+        upcomingAlarms(alarms, System.currentTimeMillis(), activeId)
     }
+    val next = upcoming.firstOrNull()
 
     Column(
         modifier = modifier.fillMaxSize(),
@@ -178,8 +183,9 @@ fun AlarmScreen(
         }
         val listState = rememberLazyListState()
 
-        LaunchedEffect(latestRestoredFocus, sections, missing, isSelectionMode) {
-            val focus = latestRestoredFocus ?: return@LaunchedEffect
+        LaunchedEffect(latestRestoredFocus, externalFocus, sections, missing, isSelectionMode) {
+            val focus = externalFocus ?: latestRestoredFocus?.takeIf { restoredHighlightTokens[it.alarmId] == it.token }
+                ?: return@LaunchedEffect
             var flatIndex = 1 + if (!isSelectionMode && missing.isNotEmpty()) 1 else 0
             var targetIndex: Int? = null
             for ((group, members) in sections) {
@@ -237,8 +243,10 @@ fun AlarmScreen(
             } else {
                 item(key = "next-alarm") {
                     NextAlarmSummaryCard(
-                        nextAlarm = nextScheduledPair?.first,
-                        nextTriggerMillis = nextScheduledPair?.second,
+                        nextAlarm = next?.alarm,
+                        nextTriggerMillis = next?.at,
+                        heading = next?.title.orEmpty(),
+                        precision = next?.precision,
                         nowMillis = nowMillis,
                         canSelectMultiple = alarms.isNotEmpty(),
                         onStartSelection = {
@@ -289,6 +297,7 @@ fun AlarmScreen(
                             isSelectionMode = isSelectionMode,
                             selectedCount = members.count { it.id in selectedAlarmIds },
                             onToggleGroup = onToggleGroup,
+                            onMore = { onMoreGroup(group.id) },
                             onToggleSelectGroup = {
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                 onToggleSelectGroup(members.map { it.id })
@@ -310,7 +319,13 @@ fun AlarmScreen(
                         alarm = alarm,
                         isSelectionMode = isSelectionMode,
                         isSelected = isSelected,
-                        restoredHighlightToken = restoredHighlightTokens[alarm.id],
+                        restoredHighlightToken = externalFocus?.takeIf { it.alarmId == alarm.id }?.token
+                            ?: restoredHighlightTokens[alarm.id],
+                        fromShortcut = externalFocus?.alarmId == alarm.id,
+                        nextDay = upcoming.firstOrNull { it.alarm.id == alarm.id }?.let {
+                            if (it.precision == AlarmSchedulePrecision.EXACT) "다음 울림 · " + it.day else it.title
+                        },
+                        today = java.time.Instant.ofEpochMilli(nowMillis).atZone(java.time.ZoneId.systemDefault()).toLocalDate(),
                         onClick = {
                             if (isSelectionMode) {
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -513,6 +528,8 @@ private fun DangerGlassActionButton(
 private fun NextAlarmSummaryCard(
     nextAlarm: AlarmItem?,
     nextTriggerMillis: Long?,
+    heading: String,
+    precision: AlarmSchedulePrecision?,
     nowMillis: Long,
     canSelectMultiple: Boolean,
     onStartSelection: () -> Unit
@@ -541,7 +558,7 @@ private fun NextAlarmSummaryCard(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Outlined.Alarm, null, tint = palette.accent, modifier = Modifier.size(17.dp))
                     Text(
-                        if (nextAlarm.isSnoozed) "${nextAlarm.pendingLabel} 예약됨" else "다음 알람",
+                        heading,
                         style = MaterialTheme.typography.labelLarge, color = palette.accent
                     )
                 }
@@ -558,7 +575,9 @@ private fun NextAlarmSummaryCard(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    RemainingAlarmTime(nextTriggerMillis, nowMillis)
+                    if (precision == AlarmSchedulePrecision.EXACT) RemainingAlarmTime(nextTriggerMillis, nowMillis)
+                    else Text("정확한 알람 권한 확인 후 다시 저장하세요", color = palette.danger,
+                        style = MaterialTheme.typography.labelMedium)
                     if (nextAlarm.label.isNotBlank()) {
                         Text(
                             text = nextAlarm.label,
@@ -681,6 +700,7 @@ private fun AlarmGroupHeader(
     selectedCount: Int,
     onToggleGroup: (Long, Boolean) -> Unit,
     onToggleSelectGroup: () -> Unit,
+    onMore: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalGlassomPalette.current
@@ -737,6 +757,9 @@ private fun AlarmGroupHeader(
                     modifier = Modifier.size(26.dp)
                 )
             } else {
+                GlassomIconButton(contentDescription = "그룹 더보기", onClick = onMore) {
+                    Icon(Icons.Outlined.MoreHoriz, null, modifier = Modifier.size(22.dp))
+                }
                 GlassomSwitch(
                     checked = allEnabled,
                     onCheckedChange = { enabled ->
@@ -761,6 +784,9 @@ private fun AlarmListCard(
     onMore: () -> Unit,
     onCancelSnooze: () -> Unit,
     modifier: Modifier = Modifier,
+    fromShortcut: Boolean,
+    nextDay: String?,
+    today: java.time.LocalDate,
     restoredHighlightToken: Long? = null
 ) {
     val palette = LocalGlassomPalette.current
@@ -858,13 +884,13 @@ private fun AlarmListCard(
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.Undo,
+                    imageVector = if (fromShortcut) Icons.Outlined.Alarm else Icons.AutoMirrored.Outlined.Undo,
                     contentDescription = null,
                     tint = palette.accent,
                     modifier = Modifier.size(14.dp)
                 )
                 Text(
-                    text = "방금 복원된 알람",
+                    text = if (fromShortcut) "선택한 알람" else "방금 복원된 알람",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = palette.accent
                 )
@@ -971,6 +997,20 @@ private fun AlarmListCard(
                 if (!alarm.soundEnabled && !alarm.vibrationEnabled) {
                     GlassomBadge(text = "무음 화면 알림", tone = GlassomBadgeTone.Warning)
                 }
+            }
+        }
+
+        val pauses = alarm.pauses.filter { it.end >= today }.sortedBy { it.start }
+        if (pauses.isNotEmpty()) {
+            val rest = if (pauses.size > 1) " 외 ${pauses.size - 1}건" else ""
+            Row(Modifier.fillMaxWidth().clickable(enabled = !isSelectionMode, onClick = onMore).heightIn(min = 44.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(pauses.first().pauseLabel() + rest, color = palette.accent, style = MaterialTheme.typography.labelLarge)
+                    if (nextDay != null) Text(nextDay, color = palette.muted,
+                        style = MaterialTheme.typography.labelMedium)
+                }
+                if (!isSelectionMode) Text("관리", color = palette.accent, style = MaterialTheme.typography.labelLarge)
             }
         }
 

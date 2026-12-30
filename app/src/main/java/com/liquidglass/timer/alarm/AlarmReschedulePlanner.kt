@@ -83,6 +83,14 @@ object AlarmReschedulePlanner {
                 continue
             }
 
+            if (!alarm.inEpisode && alarm.scheduledTriggerEpochMillis?.let {
+                    alarm.excludesPrimary(it, zoneId)
+                } == true
+            ) {
+                actions += Action.SchedulePrimary(alarm, AlarmScheduleCalculator.computeNextTriggerMillis(alarm, nowZdt), false)
+                continue
+            }
+
             val missionRecovery = recoverMission(alarm, nowMillis, zoneId, shouldRepostSnoozeNotif)
             if (missionRecovery != null) {
                 actions += missionRecovery

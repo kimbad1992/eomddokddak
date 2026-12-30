@@ -31,6 +31,7 @@ class AlarmBootReceiver : BroadcastReceiver() {
             try {
                 AlarmWakeLockHolder.acquireHandoff(appContext)
                 AlarmScheduler.rescheduleAll(appContext, reason)
+                NextAlarmSurfaces.render(appContext)
             } catch (_: Exception) {
             } finally {
                 // Only release handoff lock if no ringing service took ownership

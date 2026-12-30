@@ -84,7 +84,9 @@ data class AlarmItem(
     val groupName: String = "",
     val scheduledTriggerEpochMillis: Long? = null, // Persisted primary trigger epoch for missed-alarm detection
     val deleteAfterRing: Boolean = false, // One-shot only: auto-delete alarm after ringing is dismissed
-    val memo: String = "" // Reminder note displayed when the alarm rings
+    val memo: String = "", // Reminder note displayed when the alarm rings
+    val pauses: Set<AlarmPause> = emptySet(),
+    val precisions: Map<AlarmTriggerKind, AlarmSchedulePrecision> = emptyMap()
 ) {
     val isGrouped: Boolean
         get() = groupId != 0L && groupName.isNotBlank()
@@ -160,6 +162,9 @@ data class AlarmItem(
 
     fun expectsTrigger(kind: AlarmTriggerKind, atMillis: Long): Boolean {
         if (!enabled) return false
+        if (!inEpisode && (kind == AlarmTriggerKind.PRIMARY || kind == AlarmTriggerKind.DEADLINE) &&
+            scheduledTriggerEpochMillis?.let { excludesPrimary(it, ZoneId.systemDefault()) } == true
+        ) return false
         return when (kind) {
             AlarmTriggerKind.PRIMARY -> scheduledTriggerEpochMillis == atMillis && !hasMissionInProgress
             AlarmTriggerKind.SNOOZE, AlarmTriggerKind.RETRY ->
@@ -367,7 +372,8 @@ data class ActiveRingingAlarm(
     val isDeadlineReached: Boolean,
     val isTestSimulation: Boolean = false,
     val missionQuietUntilEpochMillis: Long? = null,
-    val queuedCount: Int = 0
+    val queuedCount: Int = 0,
+    val queuedIds: Set<Long> = emptySet()
 ) {
     val canSnooze: Boolean
         get() {
@@ -454,15 +460,23 @@ object AlarmScheduleCalculator {
             return target.toInstant().toEpochMilli()
         }
 
-        for (dayOffset in 0L..7L) {
-            val candidate = todayCandidate.plusDays(dayOffset)
-            val isoDay = candidate.dayOfWeek.value
-            if (isoDay in validDays && candidate.isAfter(now)) {
-                return candidate.toInstant().toEpochMilli()
+        var date = now.toLocalDate()
+        val time = java.time.LocalTime.of(alarm.hour.coerceIn(0, 23), alarm.minute.coerceIn(0, 59))
+        while (true) {
+            val through = alarm.pauses.filter { date in it }.maxOfOrNull { it.end }
+            if (through != null) {
+                date = through.plusDays(1)
+                continue
             }
+            if (date.dayOfWeek.value in validDays) {
+                // Resolve each local time independently so a DST gap never shifts subsequent days.
+                val candidate = ZonedDateTime.ofLocal(date.atTime(time), now.zone, now.offset)
+                if (candidate.isAfter(now) && candidate.toLocalDate() == date) {
+                    return candidate.toInstant().toEpochMilli()
+                }
+            }
+            date = date.plusDays(1)
         }
-
-        return todayCandidate.plusDays(7).toInstant().toEpochMilli()
     }
 
     /**

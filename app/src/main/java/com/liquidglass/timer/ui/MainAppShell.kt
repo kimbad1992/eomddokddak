@@ -4,6 +4,13 @@ import android.content.Intent
 import android.util.Log
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
+import com.liquidglass.timer.alarm.PauseEdit
+import com.liquidglass.timer.alarm.outsideQueue
+import com.liquidglass.timer.alarm.PauseTarget
+import com.liquidglass.timer.alarm.duplicateDraft
+import com.liquidglass.timer.ui.components.PauseMenu
+import com.liquidglass.timer.ui.components.PauseCalendarSheet
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -154,6 +161,9 @@ fun MainAppShell(
     onAddOneMinute: () -> Unit,
     // Alarm callbacks
     onCreateAlarmDraft: () -> AlarmItem,
+    onEditPauses: (PauseEdit) -> Unit,
+    openAlarmId: Long?,
+    onAlarmOpened: () -> Unit,
     onSaveAlarm: (AlarmItem) -> Unit,
     onToggleAlarm: (Long, Boolean) -> Unit,
     onToggleAlarmGroup: (Long, Boolean) -> Unit,
@@ -209,10 +219,37 @@ fun MainAppShell(
     var showNfcManagerSheet by rememberSaveable { mutableStateOf(false) }
     var sessionUnreadLogIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var moreAlarmId by remember { mutableStateOf<Long?>(null) }
+    var moreGroupId by remember { mutableStateOf<Long?>(null) }
+    var calendarTarget by remember { mutableStateOf<PauseTarget?>(null) }
+    var externalFocus by remember { mutableStateOf<RestoredAlarmFocus?>(null) }
     val moreAlarm = alarms.firstOrNull { it.id == moreAlarmId }
     var editingAlarm by remember { mutableStateOf<Pair<AlarmItem, Boolean>?>(null) }
     var alarmSelectionMode by rememberSaveable { mutableStateOf(false) }
     var selectedAlarmIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+
+    LaunchedEffect(openAlarmId, editingAlarm == null) {
+        val id = openAlarmId ?: return@LaunchedEffect
+        // Keep an unfinished edit intact until it is saved or closed.
+        if (editingAlarm != null) return@LaunchedEffect
+        selectedTab = AppTab.ALARM
+        alarmSelectionMode = false
+        selectedAlarmIds = emptySet()
+        moreAlarmId = null
+        moreGroupId = null
+        calendarTarget = null
+        showThemeSheet = false
+        showSettingsSheet = false
+        showWakeLogSheet = false
+        showNfcManagerSheet = false
+        externalFocus = RestoredAlarmFocus(id, android.os.SystemClock.elapsedRealtimeNanos())
+        onAlarmOpened()
+    }
+    LaunchedEffect(externalFocus) {
+        if (externalFocus != null) {
+            kotlinx.coroutines.delay(3500)
+            externalFocus = null
+        }
+    }
 
     LaunchedEffect(selectedTab) {
         if (selectedTab != AppTab.ALARM && alarmSelectionMode) {
@@ -251,7 +288,7 @@ fun MainAppShell(
         customizerRequest != null ||
         isSettingsVisible ||
         showWakeLogSheet ||
-        moreAlarm != null ||
+        moreAlarm != null || moreGroupId != null || calendarTarget != null ||
         showThemeSheet ||
         editingAlarm != null ||
         alarmSelectionMode
@@ -266,6 +303,8 @@ fun MainAppShell(
                 onDismissAutoUpdatePrompt()
             }
             showWakeLogSheet -> showWakeLogSheet = false
+            calendarTarget != null -> calendarTarget = null
+            moreGroupId != null -> moreGroupId = null
             moreAlarm != null -> moreAlarmId = null
             showThemeSheet -> showThemeSheet = false
             editingAlarm != null -> {
@@ -516,6 +555,9 @@ fun MainAppShell(
                                 permissionStatus = permissionStatus,
                                 restoredHighlightTokens = restoredHighlightTokens,
                                 latestRestoredFocus = latestRestoredFocus,
+                                externalFocus = externalFocus,
+                                activeId = activeRingingAlarm?.alarm?.id,
+                                onMoreGroup = { moreGroupId = it },
                                 isSelectionMode = alarmSelectionMode,
                                 selectedAlarmIds = selectedAlarmIds,
                                 onEnterSelectionMode = { initialId ->
@@ -636,17 +678,42 @@ fun MainAppShell(
 
         // ---- Translucent GlassomSheet Overlays (all inside GlassomBackdrop for real Role.DOCK refraction) ----
 
+        val pauseAlarms = alarms.outsideQueue(activeRingingAlarm)
+        val pauseTarget = moreGroupId?.let { PauseTarget(it, true) }
+        val dismissMore = { moreAlarmId = null; moreGroupId = null }
+        val pauseMenu: @Composable (PauseTarget) -> Unit = { target ->
+            PauseMenu(target, pauseAlarms, activeRingingAlarm?.alarm?.id,
+                onApply = { dismissMore(); onEditPauses(it) },
+                onCalendar = { dismissMore(); calendarTarget = target })
+        }
+        if (pauseTarget != null) {
+            GlassomSheet(visible = true, title = alarms.firstOrNull(pauseTarget::matches)?.groupName ?: "그룹 알람",
+                maxHeightFraction = 0.86f, onDismiss = dismissMore) {
+                Column { pauseMenu(pauseTarget) }
+            }
+        }
+        calendarTarget?.let { target ->
+            PauseCalendarSheet(target, pauseAlarms, activeRingingAlarm?.alarm?.id,
+                onApply = { calendarTarget = null; onEditPauses(it) },
+                onDismiss = { calendarTarget = null })
+        }
         if (moreAlarm != null) {
             GlassomSheet(
                 visible = true,
                 title = "${moreAlarm.formattedPeriodKr} ${moreAlarm.formattedTime12} 알람",
-                onDismiss = { moreAlarmId = null }
+                maxHeightFraction = 0.86f,
+                onDismiss = dismissMore
             ) {
                 Column {
-                    SummaryRow("알람 편집", Icons.Outlined.Edit) {
+                    if (moreAlarm.isRepeating) pauseMenu(PauseTarget(moreAlarm.id))
+                    SummaryRow("알람 편집", Icons.Outlined.Edit, showDivider = moreAlarm.isRepeating) {
                         moreAlarmId = null
                         if (moreAlarm.hasMissionInProgress) onCancelAlarmSnooze(moreAlarm.id)
                         else editingAlarm = moreAlarm to false
+                    }
+                    SummaryRow("알람 복제", Icons.Outlined.ContentCopy, showDivider = true) {
+                        moreAlarmId = null
+                        editingAlarm = moreAlarm.duplicateDraft(onCreateAlarmDraft().id) to true
                     }
                     SummaryRow("알람 체험", Icons.Outlined.PlayArrow, showDivider = true) {
                         moreAlarmId = null

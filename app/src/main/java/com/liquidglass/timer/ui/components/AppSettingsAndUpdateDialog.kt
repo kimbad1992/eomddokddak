@@ -76,6 +76,7 @@ import dev.glassomui.GlassomMeter
 import dev.glassomui.GlassomRow
 import dev.glassomui.GlassomSheet
 import dev.glassomui.GlassomSwitch
+import com.liquidglass.timer.alarm.NextAlarmSurfaces
 import dev.glassomui.GlassomTokens
 import dev.glassomui.LocalGlassomPalette
 import dev.glassomui.glassomPane
@@ -187,6 +188,13 @@ fun AppSettingsAndUpdateSheet(
                 ) {
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     onOpenNfcManager()
+                }
+                var showNext by remember { mutableStateOf(NextAlarmSurfaces.enabled(context)) }
+                GlassomRow(label = "알림창에 다음 알람 표시", labelMaxLines = 2, showDivider = true) {
+                    GlassomSwitch(checked = showNext, onCheckedChange = {
+                        showNext = it
+                        NextAlarmSurfaces.setEnabled(context, it)
+                    })
                 }
                 GlassomRow(label = "웨어러블 알람 연동", labelMaxLines = 2, showDivider = true) {
                     GlassomSwitch(checked = wearableBridgeEnabled, onCheckedChange = {

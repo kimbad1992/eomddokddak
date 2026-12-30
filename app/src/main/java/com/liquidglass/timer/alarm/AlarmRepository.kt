@@ -55,6 +55,7 @@ object AlarmRepository {
                     created.saveSavedSounds(seeded)
                 }
                 _savedNfcTags.value = created.loadSavedNfcTags()
+                NextAlarmSurfaces.observe(context.applicationContext)
             } else if (unlocked) {
                 val reloaded = store?.loadAll()
                 if (reloaded != null && _alarms.value.isEmpty() && reloaded.isNotEmpty()) {
@@ -346,6 +347,18 @@ object AlarmRepository {
             mapped
         }
         return result
+    }
+
+    fun recordPrecision(id: Long, kind: AlarmTriggerKind, result: AlarmSchedulePrecision) {
+        _alarms.update { current ->
+            val alarm = current.firstOrNull { it.id == id } ?: return@update current
+            if ((alarm.precisions[kind] ?: AlarmSchedulePrecision.EXACT) == result) return@update current
+            val warnings = if (result == AlarmSchedulePrecision.EXACT) alarm.precisions - kind
+                else alarm.precisions + (kind to result)
+            val next = current.map { if (it.id == id) it.copy(precisions = warnings) else it }
+            store?.saveAll(next)
+            next
+        }
     }
 
     fun updateScheduledTrigger(
