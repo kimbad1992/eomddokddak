@@ -679,6 +679,9 @@ private fun WakeLogEntryRow(
                         tone = GlassomBadgeTone.Accent
                     )
                 }
+                entry.nfcObservation?.let {
+                    GlassomBadge(text = it.label, tone = GlassomBadgeTone.Neutral)
+                }
                 if (entry.dismissedViaEmergency) {
                     GlassomBadge(text = "비상 해제", tone = GlassomBadgeTone.Danger)
                 }

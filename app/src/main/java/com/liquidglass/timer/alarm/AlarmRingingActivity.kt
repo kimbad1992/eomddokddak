@@ -162,11 +162,15 @@ class AlarmRingingActivity : ComponentActivity() {
                             glassOpacity = timerState.glassOpacity,
                             isCapturingWakePhoto = isCapturingWakePhoto && capturingAlarmId == active.alarm.id,
                             onMissionUserActive = {
-                                AlarmForegroundService.sendAction(
-                                    context = this,
-                                    action = AlarmForegroundService.ACTION_MISSION_ACTIVITY,
-                                    alarmId = active.alarm.id
-                                )
+                                val current = AlarmRepository.activeRinging.value
+                                if (current?.alarm?.id == active.alarm.id &&
+                                    current.triggeredAtMillis == active.triggeredAtMillis) {
+                                    AlarmForegroundService.sendAction(
+                                        context = this,
+                                        action = AlarmForegroundService.ACTION_MISSION_ACTIVITY,
+                                        alarmId = active.alarm.id
+                                    )
+                                }
                             },
                             onDismiss = { input -> dismissWithWakePhoto(active, input) },
                             onSnooze = {
@@ -183,10 +187,11 @@ class AlarmRingingActivity : ComponentActivity() {
         }
     }
 
-    private fun dismissWithWakePhoto(active: ActiveRingingAlarm, input: DismissInput) {
+    private fun dismissWithWakePhoto(active: ActiveRingingAlarm, input: DismissInput): Boolean {
         val alarmId = active.alarm.id
-        if (AlarmRepository.activeRinging.value?.triggeredAtMillis != active.triggeredAtMillis) return
-        if (isCapturingWakePhoto && capturingAlarmId == alarmId) return
+        val current = AlarmRepository.activeRinging.value ?: return false
+        if (current.alarm.id != alarmId || current.triggeredAtMillis != active.triggeredAtMillis) return false
+        if (isCapturingWakePhoto && capturingAlarmId == alarmId) return false
         isCapturingWakePhoto = true
         capturingAlarmId = alarmId
 
@@ -202,7 +207,7 @@ class AlarmRingingActivity : ComponentActivity() {
         if (!started) {
             isCapturingWakePhoto = false
             capturingAlarmId = -1L
-            return
+            return false
         }
 
         // Use an activity-independent scope so dismissal ALWAYS completes even if this activity is destroyed mid-capture
@@ -231,6 +236,7 @@ class AlarmRingingActivity : ComponentActivity() {
                 }
             }
         }
+        return true
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -261,7 +267,7 @@ private fun AlarmRingingScreen(
     glassOpacity: Int,
     isCapturingWakePhoto: Boolean,
     onMissionUserActive: () -> Unit,
-    onDismiss: (DismissInput) -> Unit,
+    onDismiss: (DismissInput) -> Boolean,
     onSnooze: () -> Unit
 ) {
     val spec = remember(themePalette) { themePalette.toGlassomThemeSpec() }
@@ -392,6 +398,7 @@ private fun AlarmRingingScreen(
                             alarm = alarm,
                             isTestSimulation = ringing.isTestSimulation,
                             onUserActive = onMissionUserActive,
+                            onObservation = { AlarmRepository.observeNfc(ringing, it) },
                             onMissionCompleted = { onDismiss(DismissInput.MISSION) }
                         )
                         AlarmMissionType.WALK_STEPS -> WalkStepsMissionPanel(

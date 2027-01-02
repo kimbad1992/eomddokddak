@@ -279,7 +279,10 @@ class AlarmForegroundService : Service() {
                                     dismissedViaEmergency = effect.dismissedViaEmergency,
                                     isTestSimulation = effect.isTestSimulation,
                                     photoPath = effect.photoPath,
-                                    missedByTimeout = effect.missedByTimeout
+                                    missedByTimeout = effect.missedByTimeout,
+                                    nfcObservation = AlarmRepository.nfcObservationFor(
+                                        effect.alarm.id, effect.scheduledTimeMillis
+                                    )
                                 )
                             )
                         }
@@ -731,7 +734,7 @@ class AlarmForegroundService : Service() {
             return if (action == ACTION_TRIGGER_ALARM) {
                 runCatching { ContextCompat.startForegroundService(context, intent) }.isSuccess
             } else {
-                runCatching { context.startService(intent) }.isSuccess
+                runCatching { context.startService(intent) != null }.getOrDefault(false)
             }
         }
 

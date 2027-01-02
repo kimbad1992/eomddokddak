@@ -1,5 +1,6 @@
 package com.liquidglass.timer.alarm
 
+import com.liquidglass.timer.alarm.mission.NfcObservation
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
@@ -21,7 +22,8 @@ data class AlarmLogEntry(
     val dismissedViaEmergency: Boolean = false,
     val isTestSimulation: Boolean = false,
     val photoPath: String? = null,
-    val missedByTimeout: Boolean = false
+    val missedByTimeout: Boolean = false,
+    val nfcObservation: NfcObservation? = null
 ) {
     val delayMinutes: Int
         get() = (delaySeconds.coerceAtLeast(0L) / 60L).toInt()
@@ -115,7 +117,9 @@ object AlarmLogCodec {
                 if (log.dismissedViaEmergency) "1" else "0",
                 if (log.isTestSimulation) "1" else "0",
                 escape(log.photoPath.orEmpty()),
-                if (log.missedByTimeout) "1" else "0"
+                if (log.missedByTimeout) "1" else "0",
+                // Optional trailing field: older log2 readers ignore it.
+                log.nfcObservation?.name.orEmpty()
             ).joinToString("|")
         }
     }
@@ -159,7 +163,9 @@ object AlarmLogCodec {
             dismissedViaEmergency = emergency,
             isTestSimulation = isTest,
             photoPath = photoPath,
-            missedByTimeout = missedByTimeout
+            missedByTimeout = missedByTimeout,
+            nfcObservation = if (missionType == AlarmMissionType.NFC && version == VERSION_V2)
+                NfcObservation.entries.firstOrNull { it.name == parts.getOrNull(13) } else null
         )
     }
 

@@ -1,16 +1,13 @@
 package com.liquidglass.timer.alarm.mission
 
 import android.app.Activity
-import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.nfc.NfcAdapter
 import android.nfc.Tag
 import java.util.Locale
 
-/**
- * Wraps Android's NfcAdapter.enableReaderMode so any NFC tag (NTAG stickers,
- * transit cards, keycards) can be registered in AlarmEditor or scanned right
- * over the lockscreen in AlarmRingingActivity.
- */
+/** Reader mode may be requested over keyguard. Actual polling is controlled by Android. */
 object NfcMissionHelper {
 
     private const val READER_FLAGS =
@@ -20,39 +17,32 @@ object NfcMissionHelper {
             NfcAdapter.FLAG_READER_NFC_V or
             NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK
 
-    fun isNfcSupported(context: Context): Boolean {
-        return runCatching { NfcAdapter.getDefaultAdapter(context) != null }.getOrDefault(false)
-    }
+    internal fun reader(activity: Activity): NfcReader = object : NfcReader {
+        private var adapter: NfcAdapter? = null
 
-    fun isNfcEnabled(context: Context): Boolean {
-        return runCatching { NfcAdapter.getDefaultAdapter(context)?.isEnabled == true }.getOrDefault(false)
-    }
-
-    fun enableReaderMode(activity: Activity, onTagUidRead: (String) -> Unit): Boolean {
-        val adapter = runCatching { NfcAdapter.getDefaultAdapter(activity) }.getOrNull() ?: return false
-        return try {
-            adapter.enableReaderMode(
-                activity,
-                { tag: Tag? ->
-                    val bytes = tag?.id ?: return@enableReaderMode
-                    if (bytes.isNotEmpty()) {
-                        val uid = formatUid(bytes)
-                        activity.runOnUiThread { onTagUidRead(uid) }
-                    }
-                },
-                READER_FLAGS,
-                null
-            )
-            true
-        } catch (_: Exception) {
-            false
+        override fun start(onRead: (String) -> Unit): ReaderState {
+            if (!activity.packageManager.hasSystemFeature(PackageManager.FEATURE_NFC)) {
+                return ReaderState.UNSUPPORTED
+            }
+            return try {
+                val current = NfcAdapter.getDefaultAdapter(activity) ?: return ReaderState.FAILED
+                if (!current.isEnabled) return ReaderState.OFF
+                if (Build.VERSION.SDK_INT >= 35 && current.isReaderOptionSupported &&
+                    !current.isReaderOptionEnabled) return ReaderState.READER_OFF
+                adapter = current
+                current.enableReaderMode(activity, { tag: Tag? ->
+                    val uid = tag?.id?.let(::formatUid).orEmpty()
+                    activity.runOnUiThread { onRead(uid) }
+                }, READER_FLAGS, null)
+                ReaderState.LISTENING
+            } catch (_: Exception) {
+                ReaderState.FAILED
+            }
         }
-    }
 
-    fun disableReaderMode(activity: Activity) {
-        try {
-            NfcAdapter.getDefaultAdapter(activity)?.disableReaderMode(activity)
-        } catch (_: Exception) {
+        override fun stop() {
+            runCatching { adapter?.disableReaderMode(activity) }
+            adapter = null
         }
     }
 
@@ -63,6 +53,7 @@ object NfcMissionHelper {
     }
 
     fun matchesExpectedUid(scannedUid: String, expectedUid: String?): Boolean {
+        if (scannedUid.isBlank()) return false
         if (expectedUid.isNullOrBlank()) return true
         return scannedUid.equals(expectedUid.trim(), ignoreCase = true)
     }

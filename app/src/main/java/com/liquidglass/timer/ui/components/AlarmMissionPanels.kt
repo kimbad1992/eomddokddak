@@ -3,8 +3,6 @@ package com.liquidglass.timer.ui.components
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.Intent
-import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -71,12 +69,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import com.liquidglass.timer.alarm.AlarmItem
 import com.liquidglass.timer.alarm.mission.MathMissionGenerator
 import com.liquidglass.timer.alarm.mission.MemoryMissionGenerator
-import com.liquidglass.timer.alarm.mission.NfcMissionHelper
+import com.liquidglass.timer.alarm.mission.NfcObservation
+import com.liquidglass.timer.alarm.mission.ReaderState
+import com.liquidglass.timer.alarm.mission.checkNfcTag
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.liquidglass.timer.alarm.mission.ShakeMissionTracker
 import com.liquidglass.timer.alarm.mission.StepMissionTracker
 import dev.glassomui.GlassOptics
@@ -106,18 +106,31 @@ fun NfcMissionPanel(
     alarm: AlarmItem,
     isTestSimulation: Boolean,
     onUserActive: () -> Unit,
-    onMissionCompleted: () -> Unit,
+    onMissionCompleted: () -> Boolean,
+    onObservation: (NfcObservation) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalGlassomPalette.current
-    val context = LocalContext.current
     val view = LocalView.current
-    val activity = remember(context) { context.findActivity() }
-    val nfcSupported = remember(context) { NfcMissionHelper.isNfcSupported(context) }
-    val nfcEnabled = remember(context) { NfcMissionHelper.isNfcEnabled(context) }
-
     var feedbackText by remember { mutableStateOf<String?>(null) }
-    var feedbackIsError by remember { mutableStateOf(false) }
+    val reader = rememberNfcReader(true, onObservation) { scanned ->
+        onUserActive()
+        val matched = checkNfcTag(scanned, alarm.nfcTagUid) == NfcObservation.MATCHED
+        val accepted = matched && onMissionCompleted()
+        onObservation(when {
+            accepted -> NfcObservation.MATCHED
+            matched -> NfcObservation.DISMISS_FAILED
+            else -> NfcObservation.DIFFERENT
+        })
+        view.performHapticFeedback(if (accepted) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.REJECT)
+        feedbackText = when {
+            accepted -> null
+            matched -> "해제 요청에 실패했습니다. 태그를 다시 대세요."
+            else -> "다른 태그입니다. 지정한 태그를 대세요."
+        }
+        accepted
+    }
+    val feedbackIsError = feedbackText != null || reader.state == ReaderState.FAILED
 
     val pulseTransition = rememberInfiniteTransition(label = "nfc_radar")
     val radarPhase by pulseTransition.animateFloat(
@@ -130,33 +143,12 @@ fun NfcMissionPanel(
         label = "radar_ring"
     )
 
-    DisposableEffect(activity, alarm.nfcTagUid) {
-        if (activity != null && nfcSupported) {
-            NfcMissionHelper.enableReaderMode(activity) { scannedUid ->
-                onUserActive()
-                if (NfcMissionHelper.matchesExpectedUid(scannedUid, alarm.nfcTagUid)) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                    feedbackIsError = false
-                    feedbackText = "NFC 인증 완료!"
-                    onMissionCompleted()
-                } else {
-                    view.performHapticFeedback(HapticFeedbackConstants.REJECT)
-                    feedbackIsError = true
-                    feedbackText = "등록된 태그가 아닙니다 ($scannedUid)"
-                }
-            }
-        }
-        onDispose {
-            if (activity != null) NfcMissionHelper.disableReaderMode(activity)
-        }
-    }
-
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier.size(196.dp),
+            modifier = Modifier.size(132.dp),
             contentAlignment = Alignment.Center
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -196,7 +188,7 @@ fun NfcMissionPanel(
             text = if (alarm.nfcTagUid.isNullOrBlank()) {
                 "아무 NFC 태그나 휴대폰 뒷면에 대세요"
             } else {
-                "'${alarm.nfcTagName.ifBlank { alarm.nfcTagUid }}' 태그를 대세요"
+                "'${alarm.nfcTagName.ifBlank { "지정한 NFC" }}' 태그를 대세요"
             },
             style = MaterialTheme.typography.titleMedium,
             color = palette.ink,
@@ -205,20 +197,25 @@ fun NfcMissionPanel(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        val statusMsg = when {
-            feedbackText != null -> feedbackText!!
-            !nfcSupported -> "현재 기기(에뮬레이터)는 NFC 하드웨어가 없습니다"
-            !nfcEnabled -> "시스템 설정에서 NFC를 켜 주세요"
-            else -> "태그를 인식하면 즉시 알람이 해제됩니다"
-        }
+        val statusMsg = listOfNotNull(
+            feedbackText.takeIf { reader.state == ReaderState.LISTENING },
+            reader.message
+        ).joinToString("\n").ifBlank { "태그를 인식하면 알람이 해제됩니다" }
         Text(
             text = statusMsg,
             style = MaterialTheme.typography.bodyMedium,
             color = if (feedbackIsError) palette.danger else palette.muted,
             textAlign = TextAlign.Center
         )
-
-        if (!nfcSupported || isTestSimulation) {
+        reader.action?.let { action ->
+            Spacer(Modifier.height(10.dp))
+            GlassomButton(
+                text = action,
+                onClick = { feedbackText = null; reader.perform() },
+                variant = if (reader.locked) GlassomButtonVariant.Primary else GlassomButtonVariant.Default
+            )
+        }
+        if (isTestSimulation) {
             Spacer(modifier = Modifier.height(14.dp))
             GlassomButton(
                 text = "NFC 태그 인식 시뮬레이션 (테스트)",
@@ -802,33 +799,14 @@ fun NfcTagRegisterSheet(
     onDismiss: () -> Unit
 ) {
     val palette = LocalGlassomPalette.current
-    val context = LocalContext.current
     val view = LocalView.current
-    val activity = remember(context) { context.findActivity() }
-    val nfcSupported = remember(context) { NfcMissionHelper.isNfcSupported(context) }
-    var nfcEnabled by remember(context) { mutableStateOf(NfcMissionHelper.isNfcEnabled(context)) }
-
-    LaunchedEffect(visible) {
-        if (visible) nfcEnabled = NfcMissionHelper.isNfcEnabled(context)
-    }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        if (visible) nfcEnabled = NfcMissionHelper.isNfcEnabled(context)
-    }
-
     var scannedUid by remember(initialUid, visible) { mutableStateOf(initialUid) }
     var tagName by remember(initialName, visible) { mutableStateOf(initialName) }
-
-    DisposableEffect(activity, visible, nfcSupported, nfcEnabled) {
-        if (visible && activity != null && nfcSupported && nfcEnabled) {
-            NfcMissionHelper.enableReaderMode(activity) { uid ->
-                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                scannedUid = uid
-                if (tagName.isBlank()) tagName = "내 NFC 태그"
-            }
-        }
-        onDispose {
-            if (activity != null) NfcMissionHelper.disableReaderMode(activity)
-        }
+    val reader = rememberNfcReader(visible) { uid ->
+        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        scannedUid = uid
+        if (tagName.isBlank()) tagName = "내 NFC 태그"
+        false
     }
 
     GlassomSheet(
@@ -891,36 +869,14 @@ fun NfcTagRegisterSheet(
             }
 
             Text(
-                text = when {
-                    scannedUid != null -> "인식된 UID: $scannedUid"
-                    !nfcSupported -> "현재 기기(에뮬레이터)는 NFC 하드웨어가 없습니다"
-                    !nfcEnabled -> "NFC가 꺼져 있습니다. 시스템 설정에서 NFC를 켜 주세요"
-                    else -> "등록할 NFC 태그·교통카드를 휴대폰 뒷면에 대세요"
-                },
+                text = reader.message ?: if (scannedUid != null) "태그가 선택되었습니다"
+                    else "등록할 NFC 태그를 휴대폰 뒷면에 대세요",
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (scannedUid != null) palette.accent else palette.muted,
                 textAlign = TextAlign.Center
             )
-
-            if (!nfcSupported) {
-                GlassomButton(
-                    text = "가상 NFC 태그 등록 (에뮬레이터용)",
-                    onClick = {
-                        scannedUid = "04:E0:DD:0C:DA:01"
-                        if (tagName.isBlank()) tagName = "화장실 NFC (가상)"
-                    },
-                    variant = GlassomButtonVariant.Default
-                )
-            } else if (!nfcEnabled) {
-                GlassomButton(
-                    text = "NFC 설정 열기",
-                    onClick = {
-                        runCatching {
-                            context.startActivity(Intent(Settings.ACTION_NFC_SETTINGS))
-                        }
-                    },
-                    variant = GlassomButtonVariant.Default
-                )
+            reader.action?.let { action ->
+                GlassomButton(text = action, onClick = reader.perform)
             }
 
             GlassomInputPill(

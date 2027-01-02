@@ -2,6 +2,7 @@ package com.liquidglass.timer.alarm
 
 import android.content.Context
 import android.os.UserManager
+import com.liquidglass.timer.alarm.mission.NfcObservation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -407,7 +408,28 @@ object AlarmRepository {
         }
     }
 
+    // Ringing activity and foreground service are both on the main thread.
+    private var nfcStatus: NfcObservation? = null
+
+    fun observeNfc(ring: ActiveRingingAlarm, result: NfcObservation) {
+        val active = _activeRinging.value ?: return
+        if (active.alarm.id != ring.alarm.id || active.triggeredAtMillis != ring.triggeredAtMillis ||
+            active.alarm.missionType != AlarmMissionType.NFC) return
+        // A re-arm must not erase a tag mismatch or an actual reader error.
+        if ((result == NfcObservation.WAITING || result == NfcObservation.LOCKED) &&
+            nfcStatus != null && nfcStatus != NfcObservation.WAITING && nfcStatus != NfcObservation.LOCKED) return
+        nfcStatus = result
+    }
+
+    fun nfcObservationFor(alarmId: Long, episode: Long): NfcObservation? {
+        val ring = _activeRinging.value ?: return null
+        return nfcStatus.takeIf { ring.alarm.id == alarmId && ring.episodeFirstTriggeredMillis == episode }
+    }
+
     fun setActiveRinging(ringing: ActiveRingingAlarm?) {
+        val previous = _activeRinging.value
+        if (ringing == null || previous?.alarm?.id != ringing.alarm.id ||
+            previous.triggeredAtMillis != ringing.triggeredAtMillis) nfcStatus = null
         _activeRinging.value = ringing
     }
 }
